@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <meta name="theme-color" content="#0b1530">
+  <title>SKIII · 3D 스키 레이싱</title>
+  <meta name="description" content="점프대에서 공중 트릭을 날리며 AI 9명과 달리는 3D 스키 레이싱. 친구들과 온라인 대기실에서 함께 즐기세요.">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230b1530'/%3E%3Cpath d='M16 50 L30 14 M30 50 L44 14 M44 50 L58 14' stroke='%234de1ff' stroke-width='6' stroke-linecap='round'/%3E%3C/svg%3E">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Black+Han+Sans&family=Noto+Sans+KR:wght@400;500;700;900&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/style.css">
+  <script type="importmap">
+  { "imports": {
+      "three": "/vendor/three/build/three.module.js",
+      "three/addons/": "/vendor/three/examples/jsm/"
+  } }
+  </script>
+</head>
+<body>
+  <canvas id="gl"></canvas>
+  <div class="vignette"></div>
+  <div id="flash"></div>
+
+  <!-- 화면들 (내용은 ui.js가 채움) -->
+  <main id="screens">
+    <section class="screen" id="s-title"></section>
+    <section class="screen" id="s-solo"></section>
+    <section class="screen" id="s-custom"></section>
+    <section class="screen" id="s-online"></section>
+    <section class="screen" id="s-lobby"></section>
+    <section class="screen" id="s-results"></section>
+    <section class="screen" id="s-settings"></section>
+  </main>
+
+  <!-- HUD -->
+  <div id="hud" class="hidden">
+    <div class="hud-place glass"><span class="lbl">순위</span><b id="h-place">1</b><span class="of">/<span id="h-total">10</span></span></div>
+    <div class="hud-time glass"><span id="h-time">0:00.00</span><small id="h-map"></small></div>
+    <div class="hud-score glass"><span class="lbl">SCORE</span><b id="h-score">0</b><span id="h-combo" class="combo"></span></div>
+    <div class="hud-track" id="h-track"><div class="track-line"></div><div id="h-dots"></div></div>
+    <div class="hud-speed"><b id="h-speed">0</b><span>km/h</span></div>
+    <div class="hud-boost glass"><div class="bar"><i id="h-boostbar"></i></div><span>BOOST <kbd>Shift</kbd></span></div>
+    <div id="h-air" class="hud-air"></div>
+    <div id="h-trick" class="hud-trick"></div>
+    <div id="h-toast" class="hud-toast"></div>
+    <div id="h-count" class="hud-count"></div>
+    <div id="h-finish" class="hud-finish"></div>
+    <div id="h-help" class="hud-help glass">
+      <span><kbd>←</kbd><kbd>→</kbd> 조향</span><span><kbd>↓</kbd> 웅크리기</span><span><kbd>Space</kbd> 점프 / <b>공중에서 누르기=그랩</b></span>
+      <span>공중: <kbd>←</kbd><kbd>→</kbd> 스핀 · <kbd>↑</kbd><kbd>↓</kbd> 플립</span><span><kbd>Shift</kbd> 부스트</span>
+    </div>
+    <button id="h-pause" class="icon-btn" aria-label="일시정지">❚❚</button>
+  </div>
+
+  <!-- 터치 컨트롤 -->
+  <div id="touch" class="hidden">
+    <div class="tpad left">
+      <button data-key="left">◀</button><button data-key="right">▶</button>
+    </div>
+    <div class="tpad right">
+      <button data-key="up" class="sm">▲</button>
+      <button data-key="down" class="sm">▼</button>
+      <button data-key="boost" class="boost">⚡</button>
+      <button data-key="jump" class="jump">JUMP<br><small>GRAB</small></button>
+    </div>
+  </div>
+
+  <div id="pause" class="overlay hidden"></div>
+  <div id="loading" class="overlay"><div class="loader"><div class="logo-sm">SKIII</div><div class="ld-bar"><i></i></div><p id="ld-text">눈 쌓는 중…</p></div></div>
+  <div id="toasts"></div>
+
+  <noscript><p style="position:fixed;inset:0;display:grid;place-items:center;color:#fff">이 게임은 JavaScript가 필요해요.</p></noscript>
+  <script type="module" src="/js/main.js"></script>
+</body>
+</html>

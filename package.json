@@ -1,0 +1,22 @@
+{
+  "name": "skiii",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "SKIII - 3D 스키 레이싱 게임 (싱글 + 온라인 멀티플레이)",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node --watch server.js",
+    "test": "node tests/sim.test.js && node tests/server.test.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "compression": "^1.8.2",
+    "express": "^4.19.2",
+    "three": "^0.170.0",
+    "ws": "^8.18.0"
+  }
+}

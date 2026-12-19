@@ -1,0 +1,372 @@
+// SKIII 서버: 정적 파일 + WebSocket 멀티플레이 (방/대기실/준비/시작/AI 시뮬레이션)
+import express from 'express';
+import compression from 'compression';
+import http from 'http';
+import path from 'path';
+import { fileURLToPath } from 'url';
+import { WebSocketServer } from 'ws';
+
+import { mapById, diffById, MAP_IDS, DIFFICULTIES, MAX_RACERS } from './shared/maps.js';
+import { CHAR_IDS, BOARD_IDS } from './shared/skins.js';
+import { buildCourse } from './shared/course.js';
+import { createRacer, stepRacer, racerSnap, DT } from './shared/sim.js';
+import { createAI, aiInput, AI_NAMES, rubberPace } from './shared/ai.js';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const PORT = process.env.PORT || 3000;
+const COUNTDOWN_MS = Number(process.env.SKIII_COUNTDOWN_MS || 4000);
+const AFTER_FINISH_MS = Number(process.env.SKIII_AFTER_FINISH_MS || 8000);
+const FIRST_FINISH_LIMIT_MS = 60000;
+const RACE_CAP_MS = 6 * 60 * 1000;
+const DIFF_IDS = DIFFICULTIES.map((d) => d.id);
+
+// ---------------------------------------------------------------- HTTP
+const app = express();
+app.use(compression());
+app.get('/healthz', (_req, res) => res.type('text').send('ok'));
+app.use('/vendor/three', express.static(path.join(__dirname, 'node_modules/three'), { maxAge: '7d' }));
+app.use('/shared', express.static(path.join(__dirname, 'shared'), { maxAge: '5m' }));
+app.use(express.static(path.join(__dirname, 'public'), { maxAge: '5m' }));
+
+const server = http.createServer(app);
+const wss = new WebSocketServer({ server, path: '/ws', maxPayload: 16 * 1024 });
+
+// ---------------------------------------------------------------- 유틸
+const courseCache = new Map();
+const getCourse = (mapId) => {
+  if (!courseCache.has(mapId)) courseCache.set(mapId, buildCourse(mapById(mapId)));
+  return courseCache.get(mapId);
+};
+const cleanName = (s, fallback) => {
+  const t = String(s ?? '').replace(/[\u0000-\u001f<>&"'`]/g, '').trim().slice(0, 12);
+  return t || fallback;
+};
+const pickId = (v, list) => (list.includes(v) ? v : list[0]);
+const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
+const rooms = new Map();
+const makeCode = () => {
+  for (let i = 0; i < 200; i++) {
+    let c = '';
+    for (let k = 0; k < 4; k++) c += CODE_CHARS[Math.floor(Math.random() * CODE_CHARS.length)];
+    if (!rooms.has(c)) return c;
+  }
+  return null;
+};
+const shuffle = (a) => {
+  a = a.slice();
+  for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; }
+  return a;
+};
+const send = (ws, obj) => { if (ws.readyState === 1) ws.send(JSON.stringify(obj)); };
+
+// ---------------------------------------------------------------- 방
+class Room {
+  constructor(code) {
+    this.code = code;
+    this.players = new Map();     // id -> player
+    this.hostId = null;
+    this.state = 'lobby';         // lobby | countdown | race
+    this.settings = { map: 'alps', diff: 'normal', fill: true };
+    this.race = null;
+    this.nextId = 1;
+    this.timers = [];
+  }
+
+  broadcast(obj) {
+    const s = JSON.stringify(obj);
+    for (const p of this.players.values()) if (p.ws.readyState === 1) p.ws.send(s);
+  }
+
+  info() {
+    return {
+      t: 'room', code: this.code, hostId: this.hostId, state: this.state, settings: this.settings,
+      players: [...this.players.values()].map((p) => ({
+        id: p.id, name: p.name, char: p.char, board: p.board, gear: p.gear, ready: p.ready, host: p.id === this.hostId,
+      })),
+    };
+  }
+  pushInfo() {
+    const base = this.info();
+    for (const p of this.players.values()) send(p.ws, { ...base, you: p.id });
+  }
+
+  add(ws, prof) {
+    const id = 'p' + this.nextId++;
+    const p = { id, ws, name: prof.name, char: prof.char, board: prof.board, gear: prof.gear, ready: false, snap: null, finished: false, finTime: 0 };
+    this.players.set(id, p);
+    if (!this.hostId) this.hostId = id;
+    ws.room = this; ws.pid = id;
+    return p;
+  }
+
+  remove(id) {
+    const p = this.players.get(id);
+    if (!p) return;
+    this.players.delete(id);
+    if (this.race) this.race.racers.delete(id);
+    if (this.players.size === 0) { this.destroy(); return; }
+    if (this.hostId === id) this.hostId = this.players.keys().next().value;
+    this.pushInfo();
+    if (this.state === 'lobby') this.checkAutoStart();
+  }
+
+  destroy() {
+    this.timers.forEach(clearTimeout);
+    this.timers = [];
+    this.race = null;
+    rooms.delete(this.code);
+  }
+
+  checkAutoStart() {
+    if (this.state !== 'lobby' || this.players.size < 1) return;
+    if ([...this.players.values()].every((p) => p.ready)) this.start();
+  }
+
+  start() {
+    if (this.state !== 'lobby') return;
+    const humans = [...this.players.values()].slice(0, MAX_RACERS);
+    const total = this.settings.fill ? MAX_RACERS : humans.length;
+    const slots = shuffle([...Array(total).keys()]);
+    const roster = [];
+    const racers = new Map();
+    const map = mapById(this.settings.map);
+    const course = getCourse(map.id);
+    const diff = diffById(this.settings.diff);
+
+    humans.forEach((p, i) => {
+      p.ready = false; p.snap = null; p.finished = false; p.finTime = 0;
+      roster.push({ id: p.id, name: p.name, char: p.char, board: p.board, gear: p.gear, ai: false, slot: slots[i] });
+      racers.set(p.id, { kind: 'human', player: p, name: p.name, char: p.char, board: p.board, gear: p.gear, slot: slots[i] });
+    });
+    const names = shuffle(AI_NAMES);
+    for (let k = 0; humans.length + k < total; k++) {
+      const i = humans.length + k;
+      const id = 'a' + (k + 1);
+      const name = names[k % names.length];
+      const char = CHAR_IDS[(Math.floor(Math.random() * 100) + k) % CHAR_IDS.length];
+      const board = BOARD_IDS[(Math.floor(Math.random() * 100) + k * 3) % BOARD_IDS.length];
+      const gear = Math.random() < 0.6 ? 'board' : 'ski';
+      const r = createRacer(course, id, slots[i], total);
+      const ai = createAI(map.seed + Math.floor(Math.random() * 1e6), diff, k);
+      r.pace = ai.pace;
+      roster.push({ id, name, char, board, gear, ai: true, slot: slots[i] });
+      racers.set(id, { kind: 'ai', r, ai, name, char, board, gear, slot: slots[i], finishedAt: 0 });
+    }
+
+    this.state = 'countdown';
+    this.race = { course, map, diff, racers, roster, total, startedAt: 0, firstFinishAt: 0, lastHumanFinishAt: 0, tick: 0, acc: 0, last: 0 };
+    this.broadcast({ t: 'start', map: map.id, diff: diff.id, racers: roster, total, goIn: COUNTDOWN_MS });
+    this.pushInfo();
+    this.timers.push(setTimeout(() => this.go(), COUNTDOWN_MS));
+  }
+
+  go() {
+    if (!this.race || this.state !== 'countdown') return;
+    this.state = 'race';
+    this.race.startedAt = Date.now();
+    this.race.last = performance.now();
+    this.broadcast({ t: 'go' });
+    this.pushInfo();
+  }
+
+  // 60Hz 고정 스텝으로 AI 시뮬레이션
+  update(nowPerf) {
+    const R = this.race;
+    if (!R || this.state !== 'race') return;
+    R.acc += Math.min(0.25, (nowPerf - R.last) / 1000);
+    R.last = nowPerf;
+
+    // 러버밴딩 기준: 아직 달리는 사람 플레이어의 선두 위치
+    let leader = null;
+    for (const e of R.racers.values()) {
+      if (e.kind === 'human' && e.player.snap && !e.player.finished) leader = Math.max(leader ?? -1e9, e.player.snap[2]);
+    }
+
+    while (R.acc >= DT) {
+      R.acc -= DT;
+      R.tick++;
+      for (const e of R.racers.values()) {
+        if (e.kind !== 'ai') continue;
+        const r = e.r;
+        r.pace = leader == null ? e.ai.pace : rubberPace(e.ai.pace, r.p, leader);
+        stepRacer(r, aiInput(r, e.ai, R.course, DT), DT, R.course);
+        r.events.length = 0;
+        if (r.finished && !e.finishedAt) e.finishedAt = Date.now();
+      }
+      if (R.tick % 3 === 0) this.sendSnap();
+    }
+    this.checkEnd();
+  }
+
+  sendSnap() {
+    const R = this.race;
+    const rows = [];
+    for (const [id, e] of R.racers) {
+      if (e.kind === 'ai') rows.push([id, ...racerSnap(e.r)]);
+      else if (e.player.snap) rows.push([id, ...e.player.snap]);
+    }
+    this.broadcast({ t: 'snap', T: Math.round((Date.now() - R.startedAt) / 10) / 100, r: rows });
+  }
+
+  checkEnd() {
+    const R = this.race;
+    const now = Date.now();
+    const humans = [...R.racers.values()].filter((e) => e.kind === 'human');
+    if (humans.length === 0) { this.endRace(false); return; }
+    const running = humans.filter((e) => !e.player.finished);
+    const aiRunning = [...R.racers.values()].some((e) => e.kind === 'ai' && !e.r.finished);
+    if (running.length === 0 && (!aiRunning || now - R.lastHumanFinishAt > AFTER_FINISH_MS)) return this.endRace(true);
+    if (R.firstFinishAt && now - R.firstFinishAt > FIRST_FINISH_LIMIT_MS) return this.endRace(true);
+    if (now - R.startedAt > RACE_CAP_MS) return this.endRace(true);
+  }
+
+  onPlayerSnap(p, a) {
+    if (this.state !== 'race' || !this.race) return;
+    if (!Array.isArray(a) || a.length !== 16 || !a.every((v) => Number.isFinite(v))) return;
+    p.snap = a;
+    if (a[11] && !p.finished) {
+      p.finished = true;
+      p.finTime = a[12];
+      const R = this.race;
+      R.lastHumanFinishAt = Date.now();
+      if (!R.firstFinishAt) R.firstFinishAt = Date.now();
+    }
+  }
+
+  endRace(sendResults) {
+    const R = this.race;
+    if (!R) return;
+    const list = [];
+    for (const [id, e] of R.racers) {
+      if (e.kind === 'ai') {
+        list.push({ id, name: e.name, char: e.char, board: e.board, gear: e.gear, ai: true, time: e.r.finished ? e.r.finTime : null, score: e.r.score | 0, p: e.r.p });
+      } else {
+        const s = e.player.snap;
+        list.push({ id, name: e.name, char: e.char, board: e.board, gear: e.gear, ai: false, time: e.player.finished ? e.player.finTime : null, score: s ? s[13] : 0, p: s ? s[2] : 0 });
+      }
+    }
+    list.sort((a, b) => (a.time != null && b.time != null ? a.time - b.time : a.time != null ? -1 : b.time != null ? 1 : b.p - a.p));
+    list.forEach((x, i) => { x.place = i + 1; delete x.p; });
+    if (sendResults) this.broadcast({ t: 'results', list });
+    this.race = null;
+    this.state = 'lobby';
+    this.timers.forEach(clearTimeout); this.timers = [];
+    for (const p of this.players.values()) { p.ready = false; p.snap = null; p.finished = false; }
+    this.pushInfo();
+  }
+}
+
+// ---------------------------------------------------------------- 연결 처리
+wss.on('connection', (ws) => {
+  ws.isAlive = true;
+  ws.on('pong', () => { ws.isAlive = true; });
+  ws.room = null; ws.pid = null; ws.msgCount = 0; ws.msgWin = Date.now();
+
+  ws.on('message', (raw) => {
+    // 간단한 속도 제한 (초당 120개)
+    const now = Date.now();
+    if (now - ws.msgWin > 1000) { ws.msgWin = now; ws.msgCount = 0; }
+    if (++ws.msgCount > 120) return;
+
+    let m;
+    try { m = JSON.parse(raw); } catch { return; }
+    if (!m || typeof m.t !== 'string') return;
+    const room = ws.room;
+    const me = room?.players.get(ws.pid);
+
+    switch (m.t) {
+      case 'create': {
+        if (room) return;
+        const code = makeCode();
+        if (!code) return send(ws, { t: 'err', msg: '방을 만들 수 없어요. 잠시 후 다시 시도해 주세요.' });
+        const r = new Room(code);
+        rooms.set(code, r);
+        r.settings.map = pickId(m.map, MAP_IDS);
+        r.add(ws, profile(m));
+        r.pushInfo();
+        break;
+      }
+      case 'join': {
+        if (room) return;
+        const code = String(m.code || '').toUpperCase().trim();
+        const r = rooms.get(code);
+        if (!r) return send(ws, { t: 'err', msg: `'${code}' 방을 찾을 수 없어요.` });
+        if (r.state !== 'lobby') return send(ws, { t: 'err', msg: '이미 경기가 진행 중인 방이에요.' });
+        if (r.players.size >= MAX_RACERS) return send(ws, { t: 'err', msg: '방이 가득 찼어요 (최대 10명).' });
+        r.add(ws, profile(m));
+        r.pushInfo();
+        break;
+      }
+      case 'profile': {
+        if (!me || room.state !== 'lobby') return;
+        const pr = profile({ ...m, name: m.name ?? me.name });
+        me.name = pr.name; me.char = pr.char; me.board = pr.board; me.gear = pr.gear;
+        room.pushInfo();
+        break;
+      }
+      case 'ready': {
+        if (!me || room.state !== 'lobby') return;
+        me.ready = !!m.v;
+        room.pushInfo();
+        room.checkAutoStart();
+        break;
+      }
+      case 'settings': {
+        if (!me || room.hostId !== me.id || room.state !== 'lobby') return;
+        if (m.map !== undefined) room.settings.map = pickId(m.map, MAP_IDS);
+        if (m.diff !== undefined) room.settings.diff = pickId(m.diff, DIFF_IDS);
+        if (m.fill !== undefined) room.settings.fill = !!m.fill;
+        for (const p of room.players.values()) p.ready = false;
+        room.pushInfo();
+        break;
+      }
+      case 'start': {
+        if (!me || room.hostId !== me.id) return;
+        room.start();
+        break;
+      }
+      case 's': {
+        if (me) room.onPlayerSnap(me, m.a);
+        break;
+      }
+      case 'leave': {
+        if (room) { room.remove(ws.pid); ws.room = null; ws.pid = null; }
+        break;
+      }
+      default: break;
+    }
+  });
+
+  ws.on('close', () => {
+    if (ws.room) ws.room.remove(ws.pid);
+  });
+  ws.on('error', () => {});
+});
+
+function profile(m) {
+  return {
+    name: cleanName(m.name, '스키어' + Math.floor(Math.random() * 90 + 10)),
+    char: pickId(m.char, CHAR_IDS),
+    board: pickId(m.board, BOARD_IDS),
+    gear: m.gear === 'ski' ? 'ski' : 'board',
+  };
+}
+
+// ---------------------------------------------------------------- 루프
+setInterval(() => {
+  const t = performance.now();
+  for (const r of rooms.values()) r.update(t);
+}, 1000 / 60);
+
+// 프록시(Render 등)가 유휴 연결을 끊지 않도록 핑
+setInterval(() => {
+  for (const ws of wss.clients) {
+    if (!ws.isAlive) { ws.terminate(); continue; }
+    ws.isAlive = false;
+    ws.ping();
+  }
+}, 25000);
+
+server.listen(PORT, () => console.log(`SKIII server listening on :${PORT}`));
+
+export { server, wss };
