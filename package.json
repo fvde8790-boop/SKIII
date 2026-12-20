@@ -8,7 +8,7 @@
   "scripts": {
     "start": "node server.js",
     "dev": "node --watch server.js",
-    "test": "node tests/sim.test.js && node tests/server.test.js"
+    "test": "node tests/sim.test.js && node tests/server.test.js && node tests/auth.test.js"
   },
   "engines": {
     "node": ">=18"
@@ -16,7 +16,11 @@
   "dependencies": {
     "compression": "^1.8.2",
     "express": "^4.19.2",
+    "pg": "^8.23.1",
     "three": "^0.170.0",
     "ws": "^8.18.0"
+  },
+  "devDependencies": {
+    "pg-mem": "^3.0.14"
   }
 }

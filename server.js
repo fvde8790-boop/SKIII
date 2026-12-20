@@ -7,7 +7,11 @@ import { fileURLToPath } from 'url';
 import { WebSocketServer } from 'ws';
 
 import { mapById, diffById, MAP_IDS, DIFFICULTIES, MAX_RACERS } from './shared/maps.js';
-import { CHAR_IDS, BOARD_IDS } from './shared/skins.js';
+import { CHAR_IDS, BOARD_IDS, FREE_CHARS, FREE_BOARDS } from './shared/skins.js';
+import { minPlausibleTime } from './shared/rewards.js';
+import { createStore } from './store.js';
+import { createAuth } from './auth.js';
+import crypto from 'crypto';
 import { buildCourse } from './shared/course.js';
 import { createRacer, stepRacer, racerSnap, DT } from './shared/sim.js';
 import { createAI, aiInput, AI_NAMES, rubberPace } from './shared/ai.js';
@@ -20,9 +24,22 @@ const FIRST_FINISH_LIMIT_MS = 60000;
 const RACE_CAP_MS = 6 * 60 * 1000;
 const DIFF_IDS = DIFFICULTIES.map((d) => d.id);
 
+// ---------------------------------------------------------------- 저장소/계정
+const store = await createStore({ databaseUrl: process.env.DATABASE_URL, dataDir: process.env.DATA_DIR || path.join(__dirname, 'data') });
+let secret = process.env.AUTH_SECRET;
+if (!secret) {
+  secret = crypto.randomBytes(32).toString('hex');
+  console.warn('⚠️  AUTH_SECRET 이 없어서 임시 키를 만들었어요. 서버가 재시작되면 모두 다시 로그인해야 해요. (Render에서는 환경변수로 설정하세요)');
+}
+if (store.kind === 'file') console.warn('⚠️  DATABASE_URL 이 없어서 파일 저장소를 써요. Render 무료 플랜에서는 재시작/재배포 때 계정이 사라져요. README의 "계정 저장" 항목을 보세요.');
+const auth = createAuth({ store, secret });
+console.log(`계정 저장소: ${store.kind} (계정 ${store.size()}개)`);
+
 // ---------------------------------------------------------------- HTTP
 const app = express();
+app.set('trust proxy', 1);
 app.use(compression());
+app.use('/api', auth.router);
 app.get('/healthz', (_req, res) => res.type('text').send('ok'));
 app.use('/vendor/three', express.static(path.join(__dirname, 'node_modules/three'), { maxAge: '7d' }));
 app.use('/shared', express.static(path.join(__dirname, 'shared'), { maxAge: '5m' }));
@@ -92,7 +109,7 @@ class Room {
 
   add(ws, prof) {
     const id = 'p' + this.nextId++;
-    const p = { id, ws, name: prof.name, char: prof.char, board: prof.board, gear: prof.gear, ready: false, snap: null, finished: false, finTime: 0 };
+    const p = { userKey: ws.user || null, id, ws, name: prof.name, char: prof.char, board: prof.board, gear: prof.gear, ready: false, snap: null, finished: false, finTime: 0 };
     this.players.set(id, p);
     if (!this.hostId) this.hostId = id;
     ws.room = this; ws.pid = id;
@@ -226,7 +243,7 @@ class Room {
     p.snap = a;
     if (a[11] && !p.finished) {
       p.finished = true;
-      p.finTime = a[12];
+      p.finTime = Math.max(a[12], minPlausibleTime(this.race.map.id));   // 말도 안 되게 빠른 기록은 보정
       const R = this.race;
       R.lastHumanFinishAt = Date.now();
       if (!R.firstFinishAt) R.firstFinishAt = Date.now();
@@ -247,7 +264,20 @@ class Room {
     }
     list.sort((a, b) => (a.time != null && b.time != null ? a.time - b.time : a.time != null ? -1 : b.time != null ? 1 : b.p - a.p));
     list.forEach((x, i) => { x.place = i + 1; delete x.p; });
-    if (sendResults) this.broadcast({ t: 'results', list });
+    // 로그인한 사람들에게 코인 지급 (서버가 계산)
+    const rewards = {};
+    if (sendResults) {
+      for (const x of list) {
+        const e = R.racers.get(x.id);
+        if (!e || e.kind !== 'human' || !e.player.userKey) continue;
+        const r = auth.grantRace(e.player.userKey, {
+          place: x.place, total: list.length, score: x.score, finished: x.time != null, time: x.time,
+          mapId: R.map.id, diffId: R.diff.id, online: true,
+        });
+        if (r) rewards[x.id] = r;
+      }
+    }
+    if (sendResults) this.broadcast({ t: 'results', list, rewards });
     this.race = null;
     this.state = 'lobby';
     this.timers.forEach(clearTimeout); this.timers = [];
@@ -275,6 +305,14 @@ wss.on('connection', (ws) => {
     const me = room?.players.get(ws.pid);
 
     switch (m.t) {
+      case 'auth': {
+        if (room) return;
+        const k = auth.verifyToken(m.token);
+        ws.user = k;
+        if (k) send(ws, { t: 'authed', user: auth.publicUser(auth.getAccount(k)) });
+        else send(ws, { t: 'authfail' });
+        break;
+      }
       case 'create': {
         if (room) return;
         const code = makeCode();
@@ -282,7 +320,7 @@ wss.on('connection', (ws) => {
         const r = new Room(code);
         rooms.set(code, r);
         r.settings.map = pickId(m.map, MAP_IDS);
-        r.add(ws, profile(m));
+        r.add(ws, profile(m, ws));
         r.pushInfo();
         break;
       }
@@ -293,13 +331,13 @@ wss.on('connection', (ws) => {
         if (!r) return send(ws, { t: 'err', msg: `'${code}' 방을 찾을 수 없어요.` });
         if (r.state !== 'lobby') return send(ws, { t: 'err', msg: '이미 경기가 진행 중인 방이에요.' });
         if (r.players.size >= MAX_RACERS) return send(ws, { t: 'err', msg: '방이 가득 찼어요 (최대 10명).' });
-        r.add(ws, profile(m));
+        r.add(ws, profile(m, ws));
         r.pushInfo();
         break;
       }
       case 'profile': {
         if (!me || room.state !== 'lobby') return;
-        const pr = profile({ ...m, name: m.name ?? me.name });
+        const pr = profile({ ...m, name: m.name ?? me.name }, ws);
         me.name = pr.name; me.char = pr.char; me.board = pr.board; me.gear = pr.gear;
         room.pushInfo();
         break;
@@ -343,11 +381,17 @@ wss.on('connection', (ws) => {
   ws.on('error', () => {});
 });
 
-function profile(m) {
+// 로그인한 사람: 계정 닉네임 + 보유한 스킨만 / 게스트: 무료 스킨만
+function profile(m, ws) {
+  const acct = ws?.user ? auth.getAccount(ws.user) : null;
+  const pickSkin = (kind, id, free) => {
+    if (typeof id === 'string' && auth.ownsSkin(acct, kind, id)) return id;
+    return acct ? acct.equipped[kind] : free[0];
+  };
   return {
-    name: cleanName(m.name, '스키어' + Math.floor(Math.random() * 90 + 10)),
-    char: pickId(m.char, CHAR_IDS),
-    board: pickId(m.board, BOARD_IDS),
+    name: acct ? acct.username : cleanName(m.name, '스키어' + Math.floor(Math.random() * 90 + 10)),
+    char: pickSkin('char', m.char, FREE_CHARS),
+    board: pickSkin('board', m.board, FREE_BOARDS),
     gear: m.gear === 'ski' ? 'ski' : 'board',
   };
 }
@@ -368,5 +412,13 @@ setInterval(() => {
 }, 25000);
 
 server.listen(PORT, () => console.log(`SKIII server listening on :${PORT}`));
+
+// 종료 시 대기 중인 계정 저장을 마무리
+for (const sig of ['SIGTERM', 'SIGINT']) {
+  process.on(sig, async () => {
+    try { await store.flush(); } catch (e) { console.error(e); }
+    process.exit(0);
+  });
+}
 
 export { server, wss };

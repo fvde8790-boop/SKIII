@@ -11,3 +11,7 @@ services:
     envVars:
       - key: NODE_VERSION
         value: "22"
+      - key: AUTH_SECRET          # 로그인 토큰 서명용 비밀값 (Render가 자동 생성, 바꾸면 모두 로그아웃됨)
+        generateValue: true
+      - key: DATABASE_URL         # 계정 저장용 Postgres 주소 (직접 입력, 아래 README 참고)
+        sync: false

@@ -55,8 +55,22 @@ export function boardTexture(b) {
       fill(b.a); g.strokeStyle = b.b; g.lineWidth = 6; g.shadowColor = b.b; g.shadowBlur = 12;
       for (let i = 0; i < 5; i++) { g.beginPath(); g.moveTo(16 + i * 24, 0); g.lineTo(16 + i * 24 + (i - 2) * 10, H); g.stroke(); }
       break;
+    case 'waves':
+      fill(grd); g.strokeStyle = 'rgba(255,255,255,.55)'; g.lineWidth = 5;
+      for (let y = 20; y < H; y += 34) { g.beginPath(); for (let x = 0; x <= W; x += 8) { const yy = y + Math.sin(x * 0.11 + y * 0.05) * 8; if (x) g.lineTo(x, yy); else g.moveTo(x, yy); } g.stroke(); }
+      break;
+    case 'cracks':
+      fill(b.a); g.strokeStyle = b.b; g.lineWidth = 5; g.shadowColor = b.b; g.shadowBlur = 14;
+      for (let i = 0; i < 9; i++) { let x = rnd(i) * W, y = (i / 9) * H; g.beginPath(); g.moveTo(x, y); for (let k = 0; k < 6; k++) { x += (rnd(i * 7 + k) - 0.5) * 50; y += 20 + rnd(i * 3 + k) * 30; g.lineTo(x, y); } g.stroke(); }
+      break;
+    case 'grid':
+      fill(b.a); g.strokeStyle = b.b; g.lineWidth = 3; g.shadowColor = b.b; g.shadowBlur = 10;
+      for (let x = 0; x <= W; x += 21) { g.beginPath(); g.moveTo(x, 0); g.lineTo(x, H); g.stroke(); }
+      for (let y = 0; y <= H; y += 32) { g.beginPath(); g.moveTo(0, y); g.lineTo(W, y); g.stroke(); }
+      break;
     default: fill(grd);
   }
+  g.shadowBlur = 0;
   g.fillStyle = 'rgba(0,0,0,.28)'; g.fillRect(0, 0, 6, H); g.fillRect(W - 6, 0, 6, H);
   const t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4;
@@ -147,6 +161,31 @@ function buildRider(charId, gear) {
     case 'astro': { const bub = ball(0.33, new THREE.MeshStandardMaterial({ color: hat.color, transparent: true, opacity: 0.28, roughness: 0.05, metalness: 0.3 }), 18, 12); head.add(bub); const ring = new THREE.Mesh(new THREE.TorusGeometry(0.3, 0.05, 6, 16), mat('#e3e8f5')); ring.rotation.x = Math.PI / 2; ring.position.y = -0.2; head.add(ring); break; }
     case 'ninja': { head.add(dome(0.265, 0.06, hat, 0.9)); const mask = box(0.5, 0.17, 0.46, hat); mask.position.set(0, -0.12, -0.02); head.add(mask); const tail = box(0.07, 0.07, 0.5, mat(c.scarf)); tail.position.set(0, 0.07, 0.4); tail.rotation.x = 0.2; head.add(tail); const hb = box(0.54, 0.07, 0.5, mat(c.scarf)); hb.position.set(0, 0.17, 0); head.add(hb); break; }
     case 'visor': { head.add(dome(0.27, 0.06, mat('#2a1052'), 0.9)); const v = box(0.5, 0.06, 0.14, new THREE.MeshStandardMaterial({ color: hat.color, emissive: hat.color, emissiveIntensity: 0.9 })); v.position.set(0, 0.2, -0.2); head.add(v); break; }
+    case 'robot': {
+      const hd = box(0.5, 0.46, 0.46, mat('#9aa7bd', { metalness: 0.6, roughness: 0.35 })); hd.position.y = 0.02; head.add(hd);
+      const ant = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.015, 0.22, 5), dark); ant.position.set(0.12, 0.38, 0); head.add(ant);
+      const tip = ball(0.045, new THREE.MeshStandardMaterial({ color: hat.color, emissive: hat.color, emissiveIntensity: 0.9 }), 8, 6); tip.position.set(0.12, 0.5, 0); head.add(tip);
+      for (const sd of [-1, 1]) { const e = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, 0.06, 8), mat('#566178')); e.rotation.z = Math.PI / 2; e.position.set(sd * 0.27, 0.02, 0); head.add(e); }
+      gog.position.z = -0.25; gog.scale.set(1.15, 1, 1); nose.visible = false; break;
+    }
+    case 'dragon': {
+      head.add(dome(0.27, 0.05, hat, 0.9));
+      for (const sd of [-1, 1]) { const h = new THREE.Mesh(new THREE.ConeGeometry(0.06, 0.3, 5), mat('#f4e3c3')); h.position.set(sd * 0.17, 0.34, 0.02); h.rotation.z = -sd * 0.4; h.rotation.x = -0.2; head.add(h); }
+      for (let i = 0; i < 4; i++) { const sp = new THREE.Mesh(new THREE.ConeGeometry(0.04, 0.13, 4), mat('#ffb000')); sp.position.set(0, 0.27 - i * 0.015, 0.08 + i * 0.1); sp.rotation.x = 0.5 + i * 0.1; head.add(sp); }
+      break;
+    }
+    case 'crown': {
+      const gold = mat('#ffd23f', { metalness: 0.7, roughness: 0.25, emissive: '#7a5a00', emissiveIntensity: 0.3, side: THREE.DoubleSide });
+      head.add(dome(0.26, 0.1, mat('#7b1fa2'), 0.55));
+      const base = new THREE.Mesh(new THREE.CylinderGeometry(0.25, 0.22, 0.14, 10, 1, true), gold); base.position.y = 0.26; head.add(base);
+      for (let i = 0; i < 6; i++) {
+        const a = (i / 6) * TAU;
+        const pk = new THREE.Mesh(new THREE.ConeGeometry(0.045, 0.14, 4), gold); pk.position.set(Math.cos(a) * 0.235, 0.38, Math.sin(a) * 0.235); head.add(pk);
+        const gc = i % 2 ? '#ff4d6d' : '#4de1ff';
+        const gem = ball(0.03, mat(gc, { emissive: gc, emissiveIntensity: 0.6 }), 6, 5); gem.position.set(Math.cos(a) * 0.245, 0.27, Math.sin(a) * 0.245); head.add(gem);
+      }
+      break;
+    }
     default: break;
   }
 
@@ -341,6 +380,7 @@ export class RacerView {
       // 월드 좌표의 좌우 벡터 = (cosψ, sinψ)  (z = -p 이므로 부호가 반전됨)
       this.trailPos[o * 3] = p.x - p.sx * wd; this.trailPos[o * 3 + 1] = p.y; this.trailPos[o * 3 + 2] = p.z - p.sz * wd;
       this.trailPos[o * 3 + 3] = p.x + p.sx * wd; this.trailPos[o * 3 + 4] = p.y; this.trailPos[o * 3 + 5] = p.z + p.sz * wd;
+      if (this.board.fx === 'rainbow') c.setHSL((this.t * 0.4 + i * 0.03) % 1, 0.95, 0.62);
       const al = a * a * (s.boosting ? 0.7 : 0.32);
       for (let j = 0; j < 2; j++) { const q = (o + j) * 4; this.trailCol[q] = c.r; this.trailCol[q + 1] = c.g; this.trailCol[q + 2] = c.b; this.trailCol[q + 3] = al; }
     }
@@ -383,6 +423,9 @@ export function avatarURL(charId, size = 96) {
     penguin: () => { g.fillStyle = c.hatColor; g.beginPath(); g.arc(48, 40, 24, Math.PI, 0); g.fill(); g.fillStyle = '#ffa31a'; g.beginPath(); g.moveTo(42, 52); g.lineTo(54, 52); g.lineTo(48, 60); g.fill(); },
     astro: () => { g.strokeStyle = 'rgba(155,231,255,.9)'; g.lineWidth = 5; g.beginPath(); g.arc(48, 46, 27, 0, TAU); g.stroke(); g.fillStyle = 'rgba(155,231,255,.25)'; g.fill(); },
     ninja: () => { g.fillStyle = c.hatColor; g.beginPath(); g.arc(48, 40, 24, Math.PI, 0); g.fill(); g.fillRect(24, 54, 48, 18); g.fillStyle = c.scarf; g.fillRect(24, 34, 48, 6); },
+    robot: () => { g.fillStyle = '#9aa7bd'; g.beginPath(); g.roundRect(24, 24, 48, 44, 8); g.fill(); g.fillStyle = c.hatColor; g.beginPath(); g.arc(60, 16, 4, 0, TAU); g.fill(); g.fillRect(58.5, 16, 2.5, 10); },
+    dragon: () => { g.fillStyle = c.hatColor; g.beginPath(); g.arc(48, 40, 24, Math.PI, 0); g.fill(); g.fillStyle = '#f4e3c3'; [[30, 14, -1], [66, 14, 1]].forEach(([x, y, sd]) => { g.beginPath(); g.moveTo(x - 6, y + 16); g.lineTo(x + sd * 6, y - 6); g.lineTo(x + 6, y + 16); g.fill(); }); },
+    crown: () => { g.fillStyle = '#7b1fa2'; g.beginPath(); g.arc(48, 40, 24, Math.PI, 0); g.fill(); g.fillStyle = '#ffd23f'; g.beginPath(); g.moveTo(26, 30); g.lineTo(26, 10); g.lineTo(38, 22); g.lineTo(48, 6); g.lineTo(58, 22); g.lineTo(70, 10); g.lineTo(70, 30); g.closePath(); g.fill(); },
     visor: () => { g.fillStyle = '#2a1052'; g.beginPath(); g.arc(48, 40, 24, Math.PI, 0); g.fill(); g.fillStyle = c.hatColor; g.fillRect(26, 34, 44, 6); },
   };
   (hatDraw[c.hat] || hatDraw.beanie)();
