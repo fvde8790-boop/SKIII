@@ -27,8 +27,8 @@ export function makeSoloRoster(profile) {
 }
 
 export class Game {
-  constructor({ scene, camera, audio, input, hud, settings, net }) {
-    Object.assign(this, { scene, camera, audio, input, hud, settings, net });
+  constructor({ scene, camera, audio, input, hud, settings, net, tier }) {
+    Object.assign(this, { scene, camera, audio, input, hud, settings, net, tier });
     this.active = false;
   }
 
@@ -38,9 +38,9 @@ export class Game {
     this.map = mapById(cfg.map);
     this.diff = diffById(cfg.diff);
     this.course = buildCourse(this.map);
-    this.quality = this.settings.quality === 'low' ? 0 : 1;
+    this.quality = this.tier();
     this.world = new World(this.scene, this.map, this.course, { quality: this.quality });
-    this.fx = new FX(this.scene, this.quality ? 1500 : 700);
+    this.fx = new FX(this.scene, [700, 1100, 1500][this.quality]);
     this.entries = new Map();
     const total = cfg.racers.length;
     this.total = total;

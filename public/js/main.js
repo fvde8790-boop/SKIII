@@ -10,6 +10,7 @@ import { Input, keyLabel } from './input.js';
 import { Net } from './net.js';
 import { UI, HUD } from './ui.js';
 import { Account } from './account.js';
+import { detectTier, resolveTier, PerfMonitor, TIER_NAMES } from './perf.js';
 import { applyTouch, editTouch } from './touchlayout.js';
 import { sanitizeTouch } from '/shared/touch.js';
 import { DEFAULT_KEYS, sanitizeKeys } from '/shared/keys.js';
@@ -23,7 +24,9 @@ const coarse = matchMedia('(pointer: coarse)').matches || Math.min(innerWidth, i
 class App {
   constructor() {
     this.profile = load('skiii.profile', { name: '스키어' + (10 + Math.floor(Math.random() * 90)), char: 'rookie', board: 'classic', gear: 'board' });
-    this.settings = load('skiii.settings', { quality: coarse ? 'low' : 'high', music: 'on', sound: 'on', autoFs: 'off' });
+    this.settings = load('skiii.settings', { quality: 'auto', music: 'on', sound: 'on', autoFs: 'off', showFps: 'on' });
+    if (!['auto', 'high', 'medium', 'low'].includes(this.settings.quality)) this.settings.quality = 'auto';
+    this.detected = detectTier();
     this.keys = sanitizeKeys(load('skiii.keys', DEFAULT_KEYS));
     this.preview = null;
     this.touch = sanitizeTouch(load('skiii.touch', null));
@@ -35,9 +38,14 @@ class App {
 
     // 렌더러
     this.canvas = $('#gl');
-    this.renderer = new THREE.WebGLRenderer({ canvas: this.canvas, antialias: true, powerPreference: 'high-performance' });
+    this.renderer = new THREE.WebGLRenderer({ canvas: this.canvas, antialias: resolveTier(this.settings.quality, this.detected) >= 1, powerPreference: 'high-performance' });
     this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.type = resolveTier(this.settings.quality, this.detected) >= 2 ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap;
+    this.perf = new PerfMonitor({
+      onScale: () => this.applyQuality(),
+      onSlow: () => { const w = this.game?.world; if (w?.setShadows) { w.setShadows(false); this.ui.toast('성능을 위해 그림자를 껐어요'); } },
+    });
+    this.perf.setShow(this.settings.showFps !== 'off');
     this.renderer.toneMapping = THREE.NeutralToneMapping;
     this.renderer.toneMappingExposure = 1.0;
     this.scene = new THREE.Scene();
@@ -51,7 +59,7 @@ class App {
     this.hud = new HUD();
     this.net = new Net();
     this.ui = new UI(this);
-    this.game = new Game({ scene: this.scene, camera: this.camera, audio: this.audio, input: this.input, hud: this.hud, settings: this.settings, net: this.net });
+    this.game = new Game({ scene: this.scene, camera: this.camera, audio: this.audio, input: this.input, hud: this.hud, settings: this.settings, net: this.net, tier: () => this.tier() });
     this.showroom = null; this.showT = 0; this.shiftX = 0;
 
     this.account.onChange = () => { if (['title', 'shop', 'account', 'custom'].includes(this.ui.current)) this.ui.show(this.ui.current); };
@@ -157,9 +165,12 @@ class App {
   }
 
   applyQuality() {
-    const low = this.settings.quality === 'low';
-    this.renderer.setPixelRatio(low ? Math.min(devicePixelRatio, 1.25) : Math.min(devicePixelRatio, 2));
+    const cap = [1.25, 1.5, 2][this.tier()];
+    this.renderer.setPixelRatio(Math.min(devicePixelRatio, cap) * (this.perf?.scale ?? 1));
+    if (this.perf) this.renderer.setSize(innerWidth, innerHeight, false);
   }
+  tier() { return resolveTier(this.settings.quality, this.detected); }
+  tierLabel() { return TIER_NAMES[this.tier()]; }
 
   resize() {
     const w = innerWidth, h = innerHeight;
@@ -198,7 +209,7 @@ class App {
     this.disposeShowroom();
     const map = mapById(mapId);
     const course = buildCourse(map);
-    const world = new World(this.scene, map, course, { quality: this.settings.quality === 'low' ? 0 : 1 });
+    const world = new World(this.scene, map, course, { quality: this.tier() });
     world.setViewport(innerHeight);
     this.renderer.toneMappingExposure = map.theme.light.exposure;
     this.showroom = { map, course, world, view: null, p: 14 };
@@ -324,7 +335,8 @@ class App {
   saveSolo() { save('skiii.solo', this.soloCfg); }
   setSetting(k, v) {
     this.settings[k] = v; save('skiii.settings', this.settings); this.queueSync();
-    if (k === 'quality') this.applyQuality();
+    if (k === 'quality') { this.perf.scale = 1; this.applyQuality(); this.perf.reset(3); this.perf.slowFired = false; }
+    if (k === 'showFps') this.perf.setShow(v !== 'off');
     if (k === 'music') { this.audio.musicOn = v === 'on'; }
     if (k === 'sound') this.audio.setMuted(v === 'off');
   }
@@ -425,7 +437,9 @@ class App {
   // ------------------------------------------------------------ 루프
   loop() {
     requestAnimationFrame(() => this.loop());
-    const dt = Math.min(this.clock.getDelta(), 0.1);
+    const raw = this.clock.getDelta();
+    this.perf.tick(raw);
+    const dt = Math.min(raw, 0.1);
     if (this.game.active) this.game.update(dt);
     else this.updateShowroom(dt);
     this.renderer.render(this.scene, this.camera);

@@ -73,6 +73,12 @@ export function stepRacer(r, inp, dt, course) {
     const boosting = boostIn && r.boost > 0.001;
     if (boosting) r.boost = Math.max(0, r.boost - 0.34 * dt);
     let acc = P.A * r.pace * (0.35 + 0.65 * Math.cos(r.psi));
+    // 급경사(기본 경사보다 가파른 구간)에서는 추가로 가속: 급하강이 짜릿하게
+    if (course.drops.length) {
+      const g = (course.baseHeight(r.x, r.p - 1.5) - course.baseHeight(r.x, r.p + 1.5)) / 3;
+      const ex = g - course.slope - 0.06;
+      if (ex > 0) acc += 15 * ex;
+    }
     if (boosting || r.boostT > 0) acc += 11;
     const drag = P.D * (tuck ? 0.74 : 1) * r.v * r.v / r.pace;
     const carve = 0.32 * Math.abs(Math.sin(r.psi)) * r.v;

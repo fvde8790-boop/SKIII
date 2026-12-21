@@ -100,6 +100,85 @@ export const MAPS = [
   },
 ];
 
+// ---------------------------------------------------------------------------
+// 추가 맵: 테마는 기존 5개를 재사용하고, 코스 모양(꼬불길 wiggle / 급하강 drops)을 바꾼다.
+// drops: [시작 거리 p, 길이, 낙차(m)] — 낙차가 크고 길이가 짧을수록 가파르다.
+const base = (id) => MAPS.find((m) => m.id === id).theme;
+MAPS.push(
+  {
+    id: 'sprint', name: '스프린트 슬로프', en: 'Sprint Slope', stars: 1,
+    desc: '짧고 시원하게 쭉 뻗은 코스. 마지막에 짧은 급하강 한 번!',
+    seed: 2024, length: 1900, slope: 0.33, amp: 16, wave: 420, hw: 25,
+    dens: { obst: 0.6, ramp: 1.3, pad: 1.3 },
+    obst: { pine: 5, rock: 3, log: 2, snowman: 2 },
+    forest: 'pine', drops: [[1250, 70, 20]],
+    theme: base('alps'),
+  },
+  {
+    id: 'zigzag', name: '지그재그 계곡', en: 'Zigzag Valley', stars: 2,
+    desc: '좌우로 크게 휘어지는 꼬불길. 중간에 한 번 푹 꺼지는 내리막이 있어요.',
+    seed: 3141, length: 2500, slope: 0.34, amp: 52, wave: 200, wiggle: 14, hw: 23,
+    dens: { obst: 1.0, ramp: 1.1, pad: 1.1 },
+    obst: { sakura: 4, lantern: 3, rock: 2, log: 1, snowman: 1 },
+    forest: 'sakura', drops: [[1500, 60, 26]],
+    theme: base('sakura'),
+  },
+  {
+    id: 'cliff', name: '절벽 다이브', en: 'Cliff Dive', stars: 3,
+    desc: '세 번의 급하강! 절벽 끝에서 날아올라 아래 슬로프로 내리꽂혀요.',
+    seed: 2718, length: 2600, slope: 0.34, amp: 30, wave: 320, hw: 22,
+    dens: { obst: 1.1, ramp: 1.0, pad: 1.1 },
+    obst: { pillar: 3, bigrock: 2, rock: 4, log: 2, snowman: 1 },
+    forest: 'pillar', drops: [[700, 60, 30], [1500, 75, 42], [2100, 55, 28]],
+    theme: base('sunset'),
+  },
+  {
+    id: 'serpent', name: '구렁이 능선', en: 'Serpent Ridge', stars: 3,
+    desc: '뱀처럼 휘감기는 좁은 능선. 오로라 아래에서 코너를 연달아 돌아요.',
+    seed: 6666, length: 2600, slope: 0.34, amp: 50, wave: 200, wiggle: 9, hw: 21,
+    dens: { obst: 1.1, ramp: 1.1, pad: 1.2 },
+    obst: { spruce: 4, crystal: 4, rock: 2, snowman: 1, log: 1 },
+    forest: 'spruce', drops: [[1300, 70, 34]],
+    theme: base('aurora'),
+  },
+  {
+    id: 'coaster', name: '롤러코스터', en: 'Roller Coaster', stars: 3,
+    desc: '다섯 번의 오르락내리락 급하강이 이어지는 가장 긴 코스.',
+    seed: 1234, length: 3000, slope: 0.33, amp: 36, wave: 260, wiggle: 8, hw: 23,
+    dens: { obst: 0.95, ramp: 1.3, pad: 1.2 },
+    obst: { pine: 5, rock: 3, log: 2, snowman: 1 },
+    forest: 'pine', drops: [[500, 50, 20], [1000, 55, 26], [1500, 60, 32], [2000, 55, 26], [2500, 60, 36]],
+    theme: base('alps'),
+  },
+  {
+    id: 'icefall', name: '빙폭 낙하', en: 'Icefall Drop', stars: 4,
+    desc: '얼어붙은 폭포를 따라 네 번 떨어지는 한밤의 코스. 착지 지점의 얼음 결정 주의!',
+    seed: 8080, length: 2700, slope: 0.35, amp: 44, wave: 240, wiggle: 10, hw: 21,
+    dens: { obst: 1.3, ramp: 1.1, pad: 1.2 },
+    obst: { spruce: 4, crystal: 5, rock: 2, snowman: 1, log: 1 },
+    forest: 'spruce', drops: [[600, 55, 34], [1250, 60, 40], [1900, 55, 36], [2400, 50, 30]],
+    theme: base('aurora'),
+  },
+  {
+    id: 'twister', name: '트위스터', en: 'Twister', stars: 4,
+    desc: '눈보라 속 연속 헤어핀. 가장 꼬불꼬불한 코스!',
+    seed: 4242, length: 2700, slope: 0.36, amp: 48, wave: 190, wiggle: 9, hw: 20,
+    dens: { obst: 1.3, ramp: 1.1, pad: 1.3 },
+    obst: { spruce: 5, rock: 4, bigrock: 2, log: 2, snowman: 1, crystal: 1 },
+    forest: 'spruce', drops: [[1600, 65, 34]],
+    theme: base('blizzard'),
+  },
+  {
+    id: 'avalanche', name: '눈사태 대하강', en: 'Avalanche Run', stars: 5,
+    desc: '꼬불길 + 네 번의 거대한 낙하. 눈보라 속 최종 보스 코스.',
+    seed: 9090, length: 3000, slope: 0.36, amp: 46, wave: 205, wiggle: 9, hw: 19,
+    dens: { obst: 1.5, ramp: 1.2, pad: 1.3 },
+    obst: { spruce: 5, rock: 4, bigrock: 2, log: 2, snowman: 1, crystal: 1 },
+    forest: 'spruce', drops: [[500, 60, 32], [1100, 70, 48], [1750, 60, 40], [2350, 65, 52]],
+    theme: base('blizzard'),
+  },
+);
+
 export const MAP_IDS = MAPS.map((m) => m.id);
 export const mapById = (id) => MAPS.find((m) => m.id === id) || MAPS[0];
 

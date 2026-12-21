@@ -8,7 +8,7 @@ import { avatarURL, boardSwatchURL } from './racerview.js';
 const $ = (s, r = document) => r.querySelector(s);
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 export const fmtTime = (t) => { if (t == null) return '—'; const m = Math.floor(t / 60), s = t - m * 60; return `${m}:${s.toFixed(2).padStart(5, '0')}`; };
-const stars = (n) => '★'.repeat(n) + '☆'.repeat(4 - n);
+const stars = (n) => '★'.repeat(n) + '☆'.repeat(5 - n);
 
 function mapPreview(m) {
   const s = m.theme.sky;
@@ -361,8 +361,9 @@ export class UI {
       <div class="panel glass">
         <h2>설정</h2>
         <div class="sec">게임</div>
-        <label class="f">그래픽 품질</label>${seg('quality', [['high', '높음'], ['low', '낮음 (모바일 추천)']])}
-        <p class="hint">낮음: 그림자 끔 · 숲/눈 입자 감소 · 해상도 낮춤. 다음 레이스부터 적용돼요.</p>
+        <label class="f">그래픽 품질</label>${seg('quality', [['auto', '자동'], ['high', '높음'], ['medium', '보통'], ['low', '낮음']])}
+        <p class="hint">자동: 이 기기에 맞춰 고르고(현재 <b>${app.tierLabel()}</b>), 플레이 중 프레임이 떨어지면 해상도를 알아서 낮췄다가 여유가 생기면 다시 올려요. 낮음/보통은 그림자·숲·입자를 줄여요. 다음 레이스부터 적용돼요.</p>
+        <label class="f" style="margin-top:14px">FPS 표시</label>${seg('showFps', [['on', '켜기'], ['off', '끄기']])}
         <label class="f" style="margin-top:14px">배경 음악</label>${seg('music', [['on', '켜기'], ['off', '끄기']])}
         <label class="f" style="margin-top:14px">소리</label>${seg('sound', [['on', '켜기'], ['off', '음소거']])}
         <label class="f" style="margin-top:14px">전체 화면</label>

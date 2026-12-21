@@ -31,19 +31,32 @@ export function buildCourse(map) {
   const { seed, length, slope, amp, wave, hw } = map;
   const rng = mulberry32(seed);
   const ph1 = rng() * 6.283, ph2 = rng() * 6.283;
+  const ph3 = (seed * 0.0137) % 6.283;            // rng 순서를 건드리지 않도록 시드에서 직접 계산(기존 맵 보존)
+  const wiggle = map.wiggle || 0;                  // 꼬불꼬불 정도(짧은 파장 추가)
+  const drops = map.drops || [];                   // 급하강 구간 [시작 p, 길이, 낙차]
 
   // ---- 중심선 ----
   const centerX = (p) => {
     if (p <= 0) return 0;
     const f = smoothstep(0, 140, p) * (1 - smoothstep(length - 220, length - 70, p));
-    return f * amp * (0.62 * Math.sin(p / wave + ph1) + 0.38 * Math.sin(p / (wave * 0.41) + ph2));
+    return f * (amp * (0.62 * Math.sin(p / wave + ph1) + 0.38 * Math.sin(p / (wave * 0.41) + ph2))
+      + wiggle * Math.sin(p / (wave * 0.23) + ph3));
   };
+
+  // ---- 급하강: 부드러운 절벽형 낙차 ----
+  const dropAt = (p) => {
+    let d = 0;
+    for (const [dp, len, depth] of drops) d += depth * smoothstep(dp, dp + len, p);
+    return d;
+  };
+  // 이 p가 급하강 구간(앞뒤 여유 포함)인지
+  const inDropZone = (p, before, after) => drops.some(([dp, len]) => p > dp - before && p < dp + len + after);
 
   // ---- 지형 ----
   const baseHeight = (x, p) => {
     const cx = centerX(p);
     const u = Math.abs(x - cx) - hw;
-    let h = -slope * p;
+    let h = -slope * p - dropAt(p);
     h += (vnoise(x * 0.055, p * 0.055, seed) - 0.5) * 1.5;
     h += (vnoise(x * 0.21, p * 0.21, seed + 7) - 0.5) * 0.28;
     if (u > 0) {
@@ -84,6 +97,7 @@ export function buildCourse(map) {
   {
     let p = 110 + rng() * 30;
     while (p < length - 130) {
+      if (inDropZone(p, 30, 70)) { p += 12; continue; }
       const r = rng();
       const kind = r < 0.33 ? 'small' : r < 0.78 ? 'med' : 'big';
       const k = RAMP_KINDS[kind];
@@ -99,6 +113,7 @@ export function buildCourse(map) {
     let p = 180;
     while (p < length - 100) {
       p += (120 + rng() * 90) / dens.pad;
+      if (inDropZone(p, 12, 30)) continue;
       pads.push({ x: centerX(p) + corridorAt(p) + (rng() - 0.5) * 6, p, r: 2.7 });
     }
   }
@@ -128,6 +143,7 @@ export function buildCourse(map) {
         let placed = false;
         for (let tries = 0; tries < 5 && !placed; tries++) {
           const op = p + (rng() - 0.5) * 8;
+          if (inDropZone(op, 14, 50)) continue;
           const cx = centerX(op);
           const o = (rng() * 2 - 1) * (hw - 2);
           const c = corridorAt(op);
@@ -208,8 +224,8 @@ export function buildCourse(map) {
   };
 
   return {
-    map, length, hw, slope, seed,
-    centerX, baseHeight, height, rampBump, corridorAt,
+    map, length, hw, slope, seed, drops,
+    centerX, dropAt, baseHeight, height, rampBump, corridorAt,
     ramps, pads, obstacles,
     forObstacles, forPads, forRamps,
   };

@@ -12,7 +12,7 @@ const scrypt = promisify(crypto.scrypt);
 const DIFF_IDS = DIFFICULTIES.map((d) => d.id);
 const TOKEN_TTL = 30 * 24 * 3600 * 1000;
 const NAME_RE = /^[A-Za-z0-9가-힣_-]{2,12}$/;
-const SETTING_VALUES = { quality: ['high', 'low'], music: ['on', 'off'], sound: ['on', 'off'], autoFs: ['on', 'off'] };
+const SETTING_VALUES = { quality: ['auto', 'high', 'medium', 'low'], showFps: ['on', 'off'], music: ['on', 'off'], sound: ['on', 'off'], autoFs: ['on', 'off'] };
 
 export function createAuth({ store, secret }) {
   const key = (name) => name.toLowerCase();

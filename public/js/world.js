@@ -161,7 +161,7 @@ export class World {
     this.sun.target = new THREE.Object3D();
     if (this.quality >= 1) {
       this.sun.castShadow = true;
-      this.sun.shadow.mapSize.set(2048, 2048);
+      this.sun.shadow.mapSize.set(this.quality >= 2 ? 2048 : 1024, this.quality >= 2 ? 2048 : 1024);
       const sc = this.sun.shadow.camera;
       sc.left = -42; sc.right = 42; sc.top = 42; sc.bottom = -42; sc.near = 1; sc.far = 260;
       this.sun.shadow.bias = -0.0004; this.sun.shadow.normalBias = 0.05;
@@ -282,6 +282,8 @@ export class World {
     return m;
   }
 
+  setShadows(on) { this.sun.castShadow = on && this.quality >= 1; }
+
   // ------------------------------------------------------------ 먼 산
   buildMountains() {
     const th = this.theme;
@@ -341,7 +343,7 @@ export class World {
     }
     // 숲/바위 장식
     const rng = mulberry32(course.seed * 3 + 5);
-    const dens = this.quality < 1 ? 0.5 : 1;
+    const dens = [0.5, 0.75, 1][this.quality];
     const f = map.forest;
     for (let p = -60; p < course.length + 220; p += 5.2 / dens) {
       for (const side of [-1, 1]) {

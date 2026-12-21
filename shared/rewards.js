@@ -1,7 +1,7 @@
 // 레이스 보상(코인) 계산 — 서버가 계산한다 (클라이언트가 보낸 금액은 믿지 않음)
 import { mapById } from './maps.js';
 
-export const MAX_SPEED_FOR_CHECK = 62;   // m/s: 이보다 빠른 완주 기록은 불가능하다고 본다
+export const MAX_SPEED_FOR_CHECK = 85;   // m/s: 이보다 빠른 완주 기록은 불가능하다고 본다
 export const MAX_SCORE = 30000;
 
 export const minPlausibleTime = (mapId) => mapById(mapId).length / MAX_SPEED_FOR_CHECK;

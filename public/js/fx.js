@@ -135,7 +135,7 @@ void main() {
 
 export class Weather {
   constructor(scene, cfg, quality = 1) {
-    const count = Math.floor(cfg.count * (quality < 1 ? 0.45 : 1));
+    const count = Math.floor(cfg.count * (quality < 1 ? 0.45 : quality < 2 ? 0.75 : 1));
     const seeds = new Float32Array(count * 4);
     const pos = new Float32Array(count * 3);
     for (let i = 0; i < count * 4; i++) seeds[i] = Math.random();

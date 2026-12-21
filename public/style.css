@@ -338,6 +338,9 @@ label.f { display: block; font-size: .8rem; font-weight: 800; letter-spacing: .0
 #touch.editing { pointer-events: auto; background: rgba(5,10,30,.45); z-index: 60; }
 #touch.editing button { outline: 2px dashed var(--sun); outline-offset: 4px; cursor: grab; opacity: 1; }
 #touch.editing button.drag { cursor: grabbing; background: rgba(255,210,63,.6); }
+#fps { position: fixed; right: 8px; bottom: 6px; z-index: 90; pointer-events: none; font: 800 11px/1 ui-monospace, Menlo, Consolas, monospace; padding: 4px 7px; border-radius: 8px; background: rgba(5,10,30,.55); color: #fff; letter-spacing: .02em; }
+#fps.hidden { display: none; }
+#fps[data-lv=ok] { color: #7dffb0; } #fps[data-lv=mid] { color: #ffe14d; } #fps[data-lv=bad] { color: #ff8fa3; }
 #touch-edit { position: fixed; left: 50%; top: calc(14px + var(--sat)); transform: translateX(-50%); z-index: 70; padding: 12px 16px; display: flex; gap: 14px; align-items: center; flex-wrap: wrap; justify-content: center; max-width: 96vw; font-weight: 800; font-size: .85rem; }
 #touch-edit label { display: flex; align-items: center; gap: 8px; }
 #touch-edit input[type=range] { width: 110px; accent-color: var(--aqua); }

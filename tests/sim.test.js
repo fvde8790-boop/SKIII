@@ -28,7 +28,7 @@ for (const map of MAPS) {
     const stuck = racers.filter((r) => !r.finished).length;
     console.log(`  ${diff.id.padEnd(6)} 완주 ${times.length}/10  최고 ${times[0]?.toFixed(1)}s  꼴찌 ${times[times.length - 1]?.toFixed(1)}s  트릭 ${tr}  충돌 ${cr}`);
     ok(stuck === 0, `${diff.id}: 전원 완주`);
-    ok(times[0] > 45 && times[times.length - 1] < 200, `${diff.id}: 레이스 시간 합리적`);
+    ok(times[0] > 33 && times[times.length - 1] < 200, `${diff.id}: 레이스 시간 합리적`);
     ok(tr > 0, `${diff.id}: AI가 트릭을 사용`);
   }
 }

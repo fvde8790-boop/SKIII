@@ -6,6 +6,7 @@ import os from 'os';
 import path from 'path';
 import WebSocket from 'ws';
 import { mapById } from '../shared/maps.js';
+import { MAX_SPEED_FOR_CHECK as MAXV } from '../shared/rewards.js';
 const LEN = mapById('alps').length;
 
 let fail = 0;
@@ -137,7 +138,7 @@ try {
   const res = await A.wait((m) => m.t === 'results', 15000);
   ok(!!res, '결과 수신');
   const mine = res.list.find((x) => x.id === ra.you);
-  ok(mine.time >= LEN / 62 - 0.01, `불가능한 기록은 보정됨 (${mine.time.toFixed(1)}s)`);
+  ok(mine.time >= LEN / MAXV - 0.01, `불가능한 기록은 보정됨 (${mine.time.toFixed(1)}s)`);
   const rw = res.rewards[ra.you];
   ok(rw && rw.reward > 0 && rw.coins === coinsAfter + rw.reward, `로그인 플레이어에게 서버가 코인 지급 (+${rw?.reward})`);
   ok(!res.rewards[rg.you], '게스트에게는 코인 없음');
