@@ -63,6 +63,13 @@ export class Account {
   // ⚡ 데일리 미션 · 🏅 업적 보상 수령
   async claimMission(kind, id) { const j = await this.api('/missions/claim', { kind, id }); this.set(j.user); return j; }
 
+  // 👥 친구
+  async friends() { return this.api('/friends'); }
+  async friendRequest(username) { const j = await this.api('/friends/request', { username }); if (j.user) this.set(j.user); return j; }
+  async friendAccept(username) { const j = await this.api('/friends/accept', { username }); if (j.user) this.set(j.user); return j; }
+  async friendReject(username) { const j = await this.api('/friends/reject', { username }); if (j.user) this.set(j.user); return j; }
+  async friendRemove(username) { const j = await this.api('/friends/remove', { username }); if (j.user) this.set(j.user); return j; }
+
   // 글로벌 리더보드 (공개)
   async leaderboard(mapId) { return this.api('/leaderboard?map=' + encodeURIComponent(mapId)); }
 

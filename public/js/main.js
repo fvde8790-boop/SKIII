@@ -62,7 +62,7 @@ class App {
     this.game = new Game({ scene: this.scene, camera: this.camera, audio: this.audio, input: this.input, hud: this.hud, settings: this.settings, net: this.net, tier: () => this.tier() });
     this.showroom = null; this.showT = 0; this.shiftX = 0;
 
-    this.account.onChange = () => { if (['title', 'menu', 'shop', 'account', 'custom'].includes(this.ui.current)) this.ui.show(this.ui.current); };
+    this.account.onChange = () => { if (['title', 'menu', 'shop', 'account', 'custom', 'friends'].includes(this.ui.current)) this.ui.show(this.ui.current); };
     applyTouch(this.touch);
     this.bindGlobal();
     this.bindNet();
@@ -211,6 +211,20 @@ class App {
     seek?.addEventListener('pointerdown', () => { this.ui.rpSeeking = true; });
     addEventListener('pointerup', () => { this.ui.rpSeeking = false; });
     $('#rp-exit')?.addEventListener('click', () => this.exitReplay());
+    // 👀 관전 컨트롤 바
+    $('#sp-prev')?.addEventListener('click', () => this.cycleSpectate(-1));
+    $('#sp-next')?.addEventListener('click', () => this.cycleSpectate(1));
+    $('#sp-exit')?.addEventListener('click', () => this.leaveRoom());
+    $('#sp-chips')?.addEventListener('click', (e) => { const b = e.target.closest('[data-rid]'); if (b) this.watchRacer(b.dataset.rid); });
+    $('#sp-chat-toggle')?.addEventListener('click', () => {
+      const box = $('#sp-chat'); if (!box) return;
+      const show = box.classList.contains('hidden');
+      box.classList.toggle('hidden', !show);
+      const tg = $('#sp-chat-toggle'); if (tg) tg.textContent = show ? '💬 채팅 닫기' : '💬 채팅';
+      if (show) { const inp = $('#chat-in', box); inp?.focus(); const log = $('#chat-log', box); if (log) log.scrollTop = log.scrollHeight; }
+    });
+    // 완주 배너의 👀 관전하기
+    $('#h-finish')?.addEventListener('click', (e) => { if (e.target.closest('#h-watch')) this.startFinishSpectate(); });
     addEventListener('keydown', (e) => {
       if (!this.game.replayMode) return;
       if (e.code === 'Space') { e.preventDefault(); this.toggleReplayPause(); }
@@ -298,6 +312,7 @@ class App {
     document.body.appendChild(ld);
     await new Promise((r) => setTimeout(r, 60));
     if (this.game.replayMode) { this.game.exitReplay(); this.ui.hideReplayBar(); }
+    this.ui.hideSpectate();
     this.ui.hideAll();
     this.disposeShowroom();
     this.camera.clearViewOffset(); this.shiftX = 0;
@@ -312,6 +327,7 @@ class App {
   stopGame() {
     if (this.game.replayMode) { this.game.exitReplay(); this.ui.hideReplayBar(); }
     if (this.game.active) this.game.stop();
+    this.ui.hideSpectate();
     $('#touch').classList.add('hidden');
     $('#pause').classList.add('hidden');
     this.audio.startMusic('menu');
@@ -377,14 +393,30 @@ class App {
       this.room = m;
       if (!prev) { this.audio.join(); this.ui.chatDraft = ''; }
       else if (m.players.length > prev.players.length) this.audio.join();
-      if (this.ui.current === 'online' || this.ui.current === 'lobby') {
-        if (m.state === 'lobby' || !this.game.active) {
-          if (!prev || prev.settings.map !== m.settings.map) this.ensureShowroomForRoom(m.settings.map);
-          if (this.ui.current !== 'lobby') { this.ensureShowroomForRoom(m.settings.map); this.ui.show('lobby'); this.applyViewShift(); }
-          else this.ui.render_lobby();
-        }
-      } else if (this.ui.current === 'results') {
+      const cur = this.ui.current;
+      if (cur === 'results') {
         // 결과 화면을 보는 중에는 유지
+      } else if (m.spectating) {
+        if (m.state === 'lobby') {
+          if (cur === 'lobby') this.ui.render_lobby();
+          else if (this.game.active && this.game.mode === 'spectate') {
+            // 결과 없이 경기가 끝난 경우(참가자 전원 퇴장 등) → 대기실로
+            this.stopGame();
+            this.ensureShowroomForRoom(m.settings.map);
+            this.ui.show('lobby'); this.applyViewShift();
+          }
+        } else if (cur === 'lobby' && this.ui.current) {
+          this.ui.render_lobby();
+        }
+        // 경기 중 늦게 입장한 관전자는 뒤따라 오는 start 메시지로 관전 화면에 들어감
+      } else if (m.state === 'lobby') {
+        if (cur === 'online' || cur === 'lobby' || cur === 'friends' || (cur === null && !this.game.active)) {
+          if (!prev || prev.settings.map !== m.settings.map) this.ensureShowroomForRoom(m.settings.map);
+          if (cur === 'lobby') this.ui.render_lobby();
+          else { this.ensureShowroomForRoom(m.settings.map); this.ui.show('lobby'); this.applyViewShift(); }
+        }
+      } else if (cur === 'lobby') {
+        this.ui.render_lobby();
       }
       if (prev && prev.players.find((p) => p.id === m.you)?.ready === false && m.players.find((p) => p.id === m.you)?.ready) this.audio.ready();
     });
@@ -394,7 +426,8 @@ class App {
     n.on('start', (m) => this.onlineStart(m));
     n.on('results', (m) => {
       if (!this.game.active) return;
-      this.game.phase = 'over'; this.game.over = true; this.input.enabled = false;
+      this.ui.hideSpectate();
+      this.game.phase = 'over'; this.game.over = true; this.game.finishSpectating = false; this.input.enabled = false;
       $('#pause').classList.add('hidden');
       const rw = m.rewards?.[this.room?.you];
       if (rw && this.account.user) { this.account.user.coins = rw.coins; this.account.refresh(); }
@@ -463,8 +496,63 @@ class App {
     else this.ui.toast(url);
   }
   async onlineStart(m) {
-    if (this.game.active) return;
+    const spectating = !!m.spectating || !!this.room?.spectating;
+    if (this.game.active) {
+      // 결과 화면 등에서 바로 다음 판이 시작된 경우에는 이전 게임을 정리하고 이어 간다
+      if (this.game.phase === 'over' || this.game.mode === 'spectate' || this.game.finishSpectating) this.stopGame();
+      else return;
+    }
+    if (spectating) { await this.beginSpectate(m); return; }
     await this.beginGame({ mode: 'online', map: m.map, diff: m.diff, racers: m.racers, meId: this.room.you, goIn: m.goIn });
+  }
+
+  // ------------------------------------------------------------ 👀 관전 모드
+  async beginSpectate(m) {
+    const ld = document.createElement('div');
+    ld.className = 'overlay'; ld.style.zIndex = 80; ld.innerHTML = '<div class="loader"><div class="logo-sm">SKIII</div><div class="ld-bar"><i></i></div><p>관전 준비 중…</p></div>';
+    document.body.appendChild(ld);
+    await new Promise((r) => setTimeout(r, 60));
+    if (this.game.replayMode) { this.game.exitReplay(); this.ui.hideReplayBar(); }
+    this.ui.hideAll();
+    this.disposeShowroom();
+    this.camera.clearViewOffset(); this.shiftX = 0;
+    this.renderer.toneMappingExposure = mapById(m.map).theme.light.exposure;
+    this.game.start({
+      mode: 'spectate', map: m.map, diff: m.diff, racers: m.racers, meId: null, goIn: m.goIn || 0,
+      startPhase: m.raceState === 'race' ? 'run' : 'intro', elapsed: m.elapsed || 0,
+    });
+    this.camera.fov = 60; this.camera.updateProjectionMatrix();
+    $('#touch').classList.add('hidden');
+    this.audio.unlock?.();
+    await new Promise((r) => setTimeout(r, 120));
+    ld.remove();
+    this.ui.showSpectate(this.game);
+  }
+  // 완주 배너의 👀 관전하기
+  startFinishSpectate() {
+    const g = this.game;
+    if (!g.active || g.mode !== 'online') return;
+    if (!g.beginFinishSpectate()) { this.ui.toast('아직 달리고 있는 친구가 없어요', true); return; }
+    this.ui.showSpectate(g);
+    this.audio.click?.();
+  }
+  watchRacer(id) {
+    const g = this.game;
+    if (!g.active || !g.entries.has(id)) return;
+    g.watchId = id; g.camInit = false; g.camPosInit = false;
+    this.ui.updateSpectate(g, true);
+    this.audio.click?.();
+  }
+  cycleSpectate(dir) {
+    const g = this.game; if (!g.active) return;
+    const ids = [...g.entries.keys()];
+    if (!ids.length) return;
+    const i = Math.max(0, ids.indexOf(g.watchId));
+    this.watchRacer(ids[(i + dir + ids.length) % ids.length]);
+  }
+  playFromSpectate() {
+    if (!this.room?.spectating) return;
+    this.net.send({ t: 'play' });
   }
   resultsAgain() {
     if (this.game.mode === 'solo') { this.stopGame(); this.startSolo(); return; }
@@ -504,8 +592,11 @@ class App {
     const raw = this.clock.getDelta();
     this.perf.tick(raw);
     const dt = Math.min(raw, 0.1);
-    if (this.game.active) { this.game.update(dt); if (this.game.replayMode) this.ui.updateReplayBar(this.game.replayState); }
-    else this.updateShowroom(dt);
+    if (this.game.active) {
+      this.game.update(dt);
+      if (this.game.replayMode) this.ui.updateReplayBar(this.game.replayState);
+      else if (this.game.mode === 'spectate' || this.game.finishSpectating) this.ui.updateSpectate(this.game);
+    } else this.updateShowroom(dt);
     this.renderer.render(this.scene, this.camera);
   }
 }

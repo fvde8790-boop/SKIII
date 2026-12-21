@@ -45,6 +45,7 @@
     <section class="screen" id="s-leaderboard"></section>
     <section class="screen" id="s-admin"></section>
     <section class="screen" id="s-missions"></section>
+    <section class="screen" id="s-friends"></section>
   </main>
 
   <!-- 🎬 리플레이 컨트롤 바 -->
@@ -57,6 +58,26 @@
       <button id="rp-speed" class="btn tiny" aria-label="배속" title="배속">1x</button>
       <button id="rp-exit" class="btn tiny hot" title="결과로 돌아가기 (Esc)">결과로 돌아가기</button>
     </div>
+  </div>
+
+  <!-- 👀 관전 컨트롤 바 -->
+  <div id="spectate-ui" class="hidden">
+    <div class="sp-top glass">
+      <span class="sp-tag">👀 관전 중</span>
+      <span id="sp-map" class="sp-map"></span>
+      <span id="sp-time" class="sp-time">0:00.00</span>
+      <button id="sp-exit" class="btn tiny ghost" title="방 나가기">나가기</button>
+    </div>
+    <div class="sp-targetbar glass">
+      <button id="sp-prev" class="btn tiny" title="이전 선수">◀ 이전</button>
+      <span class="sp-watchlbl">관전 중</span>
+      <b id="sp-target">…</b>
+      <button id="sp-next" class="btn tiny" title="다음 선수">▶ 다음</button>
+      <button id="sp-chat-toggle" class="btn tiny ghost">💬 채팅</button>
+    </div>
+    <div id="sp-state" class="sp-state"></div>
+    <div id="sp-chips" class="sp-chips"></div>
+    <div id="sp-chat" class="chat-panel glass hidden"></div>
   </div>
 
   <!-- HUD -->

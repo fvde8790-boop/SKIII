@@ -22,9 +22,10 @@ export class UI {
   constructor(app) {
     this.app = app;
     this.el = {};
-    for (const n of ['title', 'menu', 'solo', 'custom', 'online', 'lobby', 'results', 'settings', 'auth', 'account', 'shop', 'leaderboard', 'admin', 'missions']) this.el[n] = $('#s-' + n);
+    for (const n of ['title', 'menu', 'solo', 'custom', 'online', 'lobby', 'results', 'settings', 'auth', 'account', 'shop', 'leaderboard', 'admin', 'missions', 'friends']) this.el[n] = $('#s-' + n);
     this.current = null;
     this.chatDraft = '';
+    this.fr = { loading: false, error: '', data: null };   // 👥 친구 화면 상태
     this.rpSeeking = false;
     this.lb = { map: null, mode: 'times', data: null, loading: false, error: '' };
     this.adminData = { accounts: null, coupons: null, loading: false, error: '' };
@@ -37,6 +38,7 @@ export class UI {
   show(name) {
     for (const [k, el] of Object.entries(this.el)) el.classList.toggle('on', k === name);
     this.current = name;
+    if (name) this.hideSpectate();
     if (name !== 'shop' && this.app.preview) { this.app.preview = null; this.app.showroomRider(); }
     if (name) this['render_' + name]?.();
   }
@@ -117,6 +119,15 @@ export class UI {
       case 'admin-coupon-del': this.deleteCoupon(d.code); break;
       // 🎁 보상 코드
       case 'redeem': this.redeemCode(); break;
+      // 👥 친구
+      case 'friends-open': this.openFriends(); break;
+      case 'friend-request': this.friendRequest(); break;
+      case 'friend-accept': this.friendAct('friendAccept', d.name, `🤝 ${d.name}님과 친구가 됐어요!`); break;
+      case 'friend-reject': this.friendAct('friendReject', d.name, `${d.name}님의 친구 요청을 거절했어요`); break;
+      case 'friend-remove': this.friendAct('friendRemove', d.name, `${d.name}님을 친구 목록에서 삭제했어요`); break;
+      case 'friend-join': app.joinRoom(d.code); break;
+      case 'friend-watch': app.joinRoom(d.code); break;
+      case 'play-join': app.playFromSpectate(); break;
       default: break;
     }
   }
@@ -184,6 +195,8 @@ export class UI {
     const u = this.app.account.user;
     const cc = this.claimableCount();
     const badge = cc ? `<span class="m-badge" aria-label="받을 보상 ${cc}개">${cc}</span>` : '';
+    const fr = u?.friends?.requests || 0;
+    const frBadge = fr ? `<span class="m-badge" aria-label="받은 친구 요청 ${fr}개">${fr}</span>` : '';
     const item = (ico, title, desc, attrs, extra = '', cls = '') => `<button class="btn menu-item ${cls}" ${attrs}><span class="ico">${ico}</span><span class="mi-txt"><b>${title}${extra}</b><small>${desc}</small></span><span class="mi-arrow" aria-hidden="true">›</span></button>`;
     e.innerHTML = `
       <div class="panel glass menu-panel">
@@ -194,6 +207,7 @@ export class UI {
         <div class="menu-grid">
           ${item('🛍️', '상점', '코인으로 캐릭터 · 보드 스킨 구매', 'data-act="go" data-to="shop"')}
           ${item('⚡', '미션 · 업적', cc ? `받을 보상 ${cc}개가 기다려요!` : '데일리 미션 · 업적 보상', 'data-act="go" data-to="missions"', badge)}
+          ${item('👥', '친구', fr ? `받은 친구 요청 ${fr}개! · 함께 달리기` : '친구 추가 · 참가 · 👀 관전', 'data-act="friends-open"', frBadge)}
           ${item('🏆', '글로벌 순위표', '13개 코스 최단 시간 · 최고 점수', 'data-act="lb-open"')}
           ${item('👤', '계정 · 🎁 코드', u ? '내 기록 · 보상 코드 입력' : '로그인 / 가입하고 코인 모으기', u ? 'data-act="go" data-to="account"' : 'data-act="auth-open"')}
           ${item('⚙️', '설정', '그래픽 · 소리 · 키 · 터치 버튼 배치', 'data-act="go" data-to="settings"')}
@@ -296,15 +310,21 @@ export class UI {
     const log = $('#chat-log', root);
     if (log) log.scrollTop = log.scrollHeight;
   }
+  chatScope() {
+    if (this.current && this.el[this.current]) return this.el[this.current];
+    const sp = $('#spectate-ui');
+    if (sp && !sp.classList.contains('hidden')) return sp;
+    return document;
+  }
   sendChat() {
-    const scope = (this.current && this.el[this.current]) || document;
+    const scope = this.chatScope();
     const inp = $('#chat-in', scope);
     const text = (inp?.value || this.chatDraft || '').trim();
     if (!text) return;
     if (this.app.sendChat(text)) { this.chatDraft = ''; if (inp) inp.value = ''; }
   }
   appendChat(m) {
-    const scope = (this.current && this.el[this.current]) || document;
+    const scope = this.chatScope();
     const log = $('#chat-log', scope);
     if (!log) return;
     const empty = log.querySelector('.chat-empty'); if (empty) empty.remove();
@@ -329,9 +349,11 @@ export class UI {
     const room = this.app.room;
     if (!room) return;
     const e = this.el.lobby;
+    const spectating = !!room.spectating;
     const me = room.players.find((p) => p.id === room.you);
-    const isHost = room.hostId === room.you;
+    const isHost = !spectating && room.hostId === room.you;
     const readyN = room.players.filter((p) => p.ready).length;
+    const specN = (room.spectators || []).length;
     const prevIn = $('#chat-in', e);
     const wasFocused = !!prevIn && document.activeElement === prevIn;
     if (prevIn) this.chatDraft = prevIn.value;
@@ -342,7 +364,7 @@ export class UI {
       else if (room.settings.fill) slots.push(`<div class="pl aislot"><span style="width:34px;text-align:center">🤖</span><span class="nm">AI 라이더</span><span class="pill">자동 채움</span></div>`);
       else slots.push(`<div class="pl empty"><span style="width:34px"></span><span class="nm">빈 자리</span></div>`);
     }
-    const ro = !isHost;
+    const ro = !isHost || spectating;
     const votes = room.votes || {};
     const voteTotal = Object.values(votes).reduce((s, n) => s + n, 0);
     const top = room.voteTop || null;
@@ -356,13 +378,13 @@ export class UI {
       <div class="panel glass players">
         <div class="room-head"><div><div class="lbl" style="margin:0 0 4px">ROOM CODE</div><div class="room-code">${room.code}</div></div><button class="btn ghost" data-act="copy">🔗 초대 링크 복사</button></div>
         <div class="plist">${slots.join('')}</div>
-        <div class="sub" style="margin-top:10px">${room.players.length}명 입장 · 준비 ${readyN}/${room.players.length} — <b>모두 준비하면 자동 출발</b>, 방장은 언제든 시작할 수 있어요.</div>
+        <div class="sub" style="margin-top:10px">${room.players.length}명 입장 · 준비 ${readyN}/${room.players.length}${specN ? ` · 👀 관전 ${specN}명` : ''} — <b>모두 준비하면 자동 출발</b>, 방장은 언제든 시작할 수 있어요.</div>
       </div>
       <div class="lobby-right">
         <div class="panel glass" style="flex:1">
           <h2>코스 ${isHost ? '' : '<small class="sub" style="font-family:var(--font);font-size:.8rem"> · 방장이 선택해요 · 맵을 누르면 다음 맵 투표!</small>'}</h2>
           ${voteBanner}
-          <div class="maps">${this.mapCards(room.settings.map, 'room-map', false, votes, room.myVote)}</div>
+          <div class="maps">${this.mapCards(room.settings.map, 'room-map', spectating, votes, room.myVote)}</div>
           <div class="row" style="margin-top:14px;flex-wrap:wrap">
             <div><label class="f">AI 난이도</label>${this.diffSeg(room.settings.diff, 'room-diff', ro)}</div>
             <div class="spacer"></div>
@@ -375,13 +397,149 @@ export class UI {
         </div>
         <div class="lobby-actions">
           <button class="btn ghost" data-act="leave" style="flex:0 0 auto">나가기</button>
-          <button class="btn ${me?.ready ? 'hot' : 'go'} big" data-act="ready">${me?.ready ? '준비 취소' : '✔ 준비'}</button>
-          ${isHost ? '<button class="btn primary big" data-act="room-start">▶ 시작</button>' : ''}
+          ${spectating
+            ? `<div class="sp-note">👀 관전 중 · 다음 판에 참가하거나 계속 관전할 수 있어요</div><button class="btn go big" data-act="play-join">🎿 참가하기</button>`
+            : `<button class="btn ${me?.ready ? 'hot' : 'go'} big" data-act="ready">${me?.ready ? '준비 취소' : '✔ 준비'}</button>${isHost ? '<button class="btn primary big" data-act="room-start">▶ 시작</button>' : ''}`}
         </div>
       </div>`;
     this.bind(e);
     this.wireChat(e);
     if (wasFocused) { const inp = $('#chat-in', e); if (inp) { inp.focus(); const n = inp.value.length; try { inp.setSelectionRange(n, n); } catch {} } }
+  }
+
+  // ------------------------------------------------------------ 👥 친구
+  async openFriends() {
+    this.fr = { loading: true, error: '', data: null };
+    this.show('friends');
+    await this.loadFriends();
+  }
+  async loadFriends() {
+    const u = this.app.account.user;
+    if (!u) { if (this.current === 'friends') this.render_friends(); return; }
+    if (!this.fr) this.fr = { loading: true, error: '', data: null };
+    this.fr.loading = true; this.fr.error = '';
+    if (this.current === 'friends') this.render_friends();
+    try { this.fr.data = await this.app.account.friends(); }
+    catch (e) { this.fr.error = e.message || '친구 목록을 불러오지 못했어요.'; }
+    this.fr.loading = false;
+    if (this.current === 'friends') this.render_friends();
+  }
+  async friendRequest() {
+    const inp = $('#fr-name');
+    const name = (inp?.value || '').trim();
+    if (!name) return this.toast('친구 닉네임을 입력해 주세요', true);
+    try {
+      const j = await this.app.account.friendRequest(name);
+      this.toast(j.accepted ? `🤝 ${name}님과 바로 친구가 됐어요!` : `👥 ${name}님에게 친구 신청을 보냈어요`);
+      if (inp) inp.value = '';
+      this.fr = { loading: false, error: '', data: j };
+    } catch (e) { this.toast(e.message, true); }
+    if (this.current === 'friends') { this.render_friends(); this.loadFriends(); }
+  }
+  async friendAct(fn, name, okMsg) {
+    try {
+      const j = await this.app.account[fn](name);
+      this.fr = { loading: false, error: '', data: j };
+      this.toast(okMsg);
+    } catch (e) { this.toast(e.message, true); }
+    if (this.current === 'friends') { this.render_friends(); this.loadFriends(); }
+  }
+  render_friends() {
+    const e = this.el.friends, u = this.app.account.user;
+    if (!u) {
+      e.innerHTML = `
+        <div class="panel glass center-panel"><h2>👥 친구</h2>
+          <p class="hint">로그인하면 친구를 추가하고, 친구가 열어 둔 방에 바로 참가하거나 👀 관전할 수 있어요.</p>
+          <div class="row" style="margin-top:10px"><button class="btn ghost" data-act="title">← 뒤로</button><button class="btn go big spacer" data-act="auth-open">🔑 로그인 / 가입</button></div>
+        </div>`;
+      this.bind(e); return;
+    }
+    const fr = this.fr || { loading: true, error: '', data: null };
+    const d = fr.data;
+    const reqs = d?.requests || [], sent = d?.sent || [], friends = d?.friends || [];
+    const reqHtml = reqs.length ? reqs.map((r) => `<div class="fr-row"><span class="fr-ico">🙋</span><b class="fr-name">${esc(r.username)}</b><span class="spacer"></span><button class="btn tiny go" data-act="friend-accept" data-name="${esc(r.username)}">수락</button><button class="btn tiny ghost" data-act="friend-reject" data-name="${esc(r.username)}">거절</button></div>`).join('')
+      : '<div class="fr-empty">받은 친구 요청이 없어요</div>';
+    const friendsHtml = friends.length ? friends.map((f) => {
+      const inRoom = !!f.roomCode;
+      const st = f.state === 'lobby' ? '대기 중' : '경기 중';
+      const btns = inRoom ? (f.state === 'lobby'
+        ? `<button class="btn tiny go fr-go" data-act="friend-join" data-code="${esc(f.roomCode)}">참가</button>`
+        : `<button class="btn tiny primary fr-watch" data-act="friend-watch" data-code="${esc(f.roomCode)}">👀 관전</button>`) : '';
+      return `<div class="fr-row"><span class="fr-ico">⛷️</span><b class="fr-name">${esc(f.username)}</b>${inRoom ? `<span class="fr-room">🟢 ${esc(f.roomCode)} · ${st}</span>` : '<span class="fr-off">오프라인</span>'}<span class="spacer"></span>${btns}<button class="btn tiny ghost" data-act="friend-remove" data-name="${esc(f.username)}">삭제</button></div>`;
+    }).join('') : '<div class="fr-empty">아직 친구가 없어요. 닉네임으로 찾아 친구 신청을 보내 보세요!</div>';
+    const sentHtml = sent.length ? `<div class="fr-sec">📤 보낸 요청</div><div class="fr-list">${sent.map((s) => `<div class="fr-row"><span class="fr-ico">⏳</span><b class="fr-name">${esc(s.username)}</b><span class="fr-off">수락을 기다리는 중</span></div>`).join('')}</div>` : '';
+    e.innerHTML = `
+      <div class="panel glass friends-panel">
+        <div class="lb-head">
+          <div><h2>👥 친구</h2><div class="sub">${esc(u.username)}님의 친구 · 친구가 열어 둔 방에 <b>참가</b>하거나 <b>👀 관전</b>할 수 있어요</div></div>
+          <div class="row"><button class="btn ghost" data-act="friends-open">🔄 새로고침</button><button class="btn ghost" data-act="title">← 뒤로</button></div>
+        </div>
+        <div class="fr-add"><input class="txt" id="fr-name" maxlength="12" placeholder="친구 닉네임 (2~12자)" autocomplete="off" autocapitalize="off" spellcheck="false"><button class="btn go" data-act="friend-request">👥 친구 신청</button></div>
+        ${fr.error ? `<div class="ferr">${esc(fr.error)}</div>` : ''}
+        <div class="fr-sec">🙋 받은 요청 ${reqs.length ? `<span class="m-badge">${reqs.length}</span>` : ''}</div>
+        <div class="fr-list">${reqHtml}</div>
+        ${sentHtml}
+        <div class="fr-sec">🤝 내 친구 <span class="sub">${friends.length}명</span></div>
+        <div class="fr-list">${fr.loading && !d ? '<div class="fr-empty">불러오는 중…</div>' : friendsHtml}</div>
+        <p class="hint">친구 목록·요청은 계정에 저장돼요. 친구가 온라인 방에 있으면 여기서 바로 참가하거나 👀 관전할 수 있어요.</p>
+      </div>`;
+    this.bind(e);
+    const inp = $('#fr-name', e);
+    inp?.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); this.friendRequest(); } });
+  }
+
+  // ------------------------------------------------------------ 👀 관전 바
+  showSpectate(game) {
+    const el = $('#spectate-ui'); if (!el) return;
+    el.classList.remove('hidden');
+    this._specHash = '';
+    this.specT = 0;
+    const map = game.map || mapById(game.cfg?.map);
+    const mp = $('#sp-map'); if (mp) mp.textContent = map ? `${map.name} · ${map.en}` : '';
+    const chat = $('#sp-chat'); if (chat) chat.classList.add('hidden');
+    const tg = $('#sp-chat-toggle'); if (tg) tg.textContent = '💬 채팅';
+    this.chatDraft = '';
+    this.renderSpectateChat();
+    this.updateSpectate(game, true);
+  }
+  hideSpectate() {
+    const el = $('#spectate-ui'); if (el) el.classList.add('hidden');
+    this._specHash = '';
+  }
+  renderSpectateChat() {
+    const box = $('#sp-chat'); if (!box) return;
+    box.innerHTML = `<div class="chat-head"><span>💬 관전 채팅</span><span class="sub">이모지로 응원해 보세요!</span></div>${this.chatHtml(this.app.room?.chat || [])}`;
+    this.bind(box);
+    const inp = $('#chat-in', box);
+    if (!inp) return;
+    inp.value = this.chatDraft || '';
+    inp.addEventListener('input', () => { this.chatDraft = inp.value; });
+    inp.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); this.sendChat(); } });
+    const log = $('#chat-log', box); if (log) log.scrollTop = log.scrollHeight;
+  }
+  updateSpectate(game, force = false) {
+    const ui = $('#spectate-ui');
+    if (!ui || ui.classList.contains('hidden')) return;
+    const now = performance.now();
+    if (!force && now - (this.specT || 0) < 200) return;
+    this.specT = now;
+    const rank = game.ranking();
+    const chips = rank.map((x, i) => {
+      const e = x.e;
+      const lead = i === 0 ? ' lead' : '';
+      const sel = e.id === game.watchId ? ' sel' : '';
+      return `<button class="sp-chip${sel}${lead}" data-rid="${esc(e.id)}"><img src="${avatarURL(e.char, 48)}" alt=""><span class="sp-cname">${esc(e.name)}${e.ai ? ' <small>AI</small>' : ''}</span><span class="sp-cplace">${x.fin ? '🏁' : (i + 1) + '위'}</span></button>`;
+    }).join('');
+    if (this._specHash !== chips) { const box = $('#sp-chips'); if (box) box.innerHTML = chips; this._specHash = chips; }
+    const target = game.entries.get(game.watchId);
+    const tn = $('#sp-target'); if (tn) tn.textContent = target ? `${target.name}${target.ai ? ' 🤖' : ''}` : '…';
+    const tt = $('#sp-time'); if (tt) tt.textContent = fmtTime(game.raceTime || 0);
+    const st = $('#sp-state');
+    if (st) {
+      if (game.phase === 'intro') { const remain = game.introDur - game.introT; const n = remain <= 3.2 ? Math.max(1, Math.ceil(remain)) : null; st.textContent = n ? `${n}초 후 출발!` : '출발 준비…'; st.className = 'sp-state on'; }
+      else if (game.goFlash > 0) { st.textContent = 'GO!'; st.className = 'sp-state on go'; }
+      else { st.textContent = ''; st.className = 'sp-state'; }
+    }
   }
 
   // ------------------------------------------------------------ 결과
@@ -395,11 +553,16 @@ export class UI {
     if (!this.resultsData) return;
     const { list, meId, mode, reward, mapId } = this.resultsData;
     const acc = this.app.account.user;
-    const rwHtml = reward != null ? `<div class="res-reward">+${reward} 🪙 획득! (보유 ${acc?.coins?.toLocaleString() ?? ''})</div>`
+    const spectating = mode === 'online' && !!this.app.room?.spectating;
+    const rwHtml = spectating ? '' : reward != null ? `<div class="res-reward">+${reward} 🪙 획득! (보유 ${acc?.coins?.toLocaleString() ?? ''})</div>`
       : acc ? '<div class="res-reward" id="res-rw">코인 정산 중…</div>'
       : '<div class="res-reward guest">게스트는 코인을 받을 수 없어요. 로그인하면 코인을 모아 스킨을 살 수 있어요!</div>';
-    const me = list.find((x) => x.id === meId) || list[0];
-    const msg = me.place === 1 ? '🥇 우승! 최고예요!' : me.place === 2 ? '🥈 아쉽다! 2위' : me.place === 3 ? '🥉 시상대 입성!' : me.time == null ? '완주하지 못했어요' : '다음엔 더 빨리 달려봐요!';
+    const me = spectating ? null : (list.find((x) => x.id === meId) || list[0]);
+    const winner = list[0];
+    const msg = me == null ? '👀 관전 완료!' : me.place === 1 ? '🥇 우승! 최고예요!' : me.place === 2 ? '🥈 아쉽다! 2위' : me.place === 3 ? '🥉 시상대 입성!' : me.time == null ? '완주하지 못했어요' : '다음엔 더 빨리 달려봐요!';
+    const headHtml = spectating
+      ? `<div class="res-head"><div class="res-place">👀</div><div><div class="res-msg">${msg}</div><div class="sub">우승 ${esc(winner?.name || '')} · ${fmtTime(winner?.time)} — 다음 판에 직접 참가해 볼까요?</div></div></div>`
+      : `<div class="res-head"><div class="res-place">${me.place}<small style="font-size:.4em">위</small></div><div><div class="res-msg">${msg}</div><div class="sub">기록 ${fmtTime(me.time)} · 트릭 점수 ${me.score}</div></div></div>`;
     const rp = this.app.game?.lastReplay;
     const canReplay = !!(rp && Array.isArray(rp.frames) && rp.frames.length > 1);
     const e = this.el.results;
@@ -407,12 +570,12 @@ export class UI {
     if (prevIn) this.chatDraft = prevIn.value;
     e.innerHTML = `
       <div class="panel glass">
-        <div class="res-head"><div class="res-place">${me.place}<small style="font-size:.4em">위</small></div><div><div class="res-msg">${msg}</div><div class="sub">기록 ${fmtTime(me.time)} · 트릭 점수 ${me.score}</div></div></div>
+        ${headHtml}
         ${rwHtml}
         <div class="rt">${list.map((x) => `<div class="rr ${x.id === meId ? 'me' : ''}"><span class="pn">${x.place}</span><img src="${avatarURL(x.char, 68)}" alt=""><span>${esc(x.name)}${x.ai ? '<small>AI</small>' : ''}</span><span class="tm">${fmtTime(x.time)}</span><span class="sc">${x.score}점</span></div>`).join('')}</div>
         ${mode === 'online' ? `<div class="chat-panel res-chat"><div class="chat-head"><span>💬 대기실 채팅</span><span class="sub">이모지로 반응!</span></div>${this.chatHtml(this.app.room?.chat || [])}</div>` : ''}
         <div class="res-btns">
-          ${mode === 'solo' ? '<button class="btn ghost" data-act="title">메뉴로</button><button class="btn go big" data-act="again">다시 달리기</button>' : '<button class="btn ghost" data-act="leave">방 나가기</button><button class="btn go big" data-act="again">대기실로</button>'}
+          ${mode === 'solo' ? '<button class="btn ghost" data-act="title">메뉴로</button><button class="btn go big" data-act="again">다시 달리기</button>' : `<button class="btn ghost" data-act="leave">방 나가기</button><button class="btn go big" data-act="again">${spectating ? '대기실로 (참가하기)' : '대기실로'}</button>`}
           ${canReplay ? '<button class="btn" data-act="replay">🎬 리플레이</button>' : ''}
           <button class="btn" data-act="lb-open" ${mapId ? `data-map="${esc(mapId)}"` : ''}>🏆 순위표</button>
         </div>
@@ -460,7 +623,7 @@ export class UI {
         <label class="f" style="margin-top:16px">🎁 보상 코드</label>
         <div class="row redeem-row"><input class="txt" id="redeem-in" maxlength="20" placeholder="코드를 입력하세요" autocomplete="off" autocapitalize="characters" spellcheck="false"><button class="btn go" data-act="redeem">받기</button></div>
         <p class="hint">보상 코드를 입력하면 코인이 바로 지급돼요. 스킨·설정·키 배치는 계정에 자동 저장돼요.</p>
-        <div class="row" style="margin-top:14px;flex-wrap:wrap"><button class="btn ghost" data-act="title">← 뒤로</button>${this.missionBtn(false)}<button class="btn" data-act="lb-open">🏆 순위표</button><button class="btn" data-act="go" data-to="shop">🛒 상점</button><button class="btn hot spacer" data-act="logout">로그아웃</button></div>
+        <div class="row" style="margin-top:14px;flex-wrap:wrap"><button class="btn ghost" data-act="title">← 뒤로</button>${this.missionBtn(false)}<button class="btn" data-act="friends-open">👥 친구</button><button class="btn" data-act="lb-open">🏆 순위표</button><button class="btn" data-act="go" data-to="shop">🛒 상점</button><button class="btn hot spacer" data-act="logout">로그아웃</button></div>
       </div>`;
     this.bind(e);
     const ri = $('#redeem-in', e);
@@ -880,7 +1043,7 @@ export class HUD {
     f.classList.add('on'); requestAnimationFrame(() => requestAnimationFrame(() => f.classList.remove('on')));
   }
 
-  finish(place, total, time) {
-    this.q('h-finish').innerHTML = `<div class="big">${place}위!</div><div class="small">${place === 1 ? '🏆 우승 · ' : ''}${fmtTime(time)}</div>`;
+  finish(place, total, time, canWatch = false) {
+    this.q('h-finish').innerHTML = `<div class="big">${place}위!</div><div class="small">${place === 1 ? '🏆 우승 · ' : ''}${fmtTime(time)}</div>${canWatch ? '<button class="btn go h-watch" id="h-watch" aria-label="남은 친구들 관전하기">👀 관전하기</button><div class="h-watch-sub">아직 달리고 있는 친구들을 구경해 보세요!</div>' : ''}`;
   }
 }

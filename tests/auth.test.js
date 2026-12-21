@@ -375,6 +375,9 @@ try {
     const fakeStore = { get: (k) => mem.get(k), has: (k) => mem.has(k), put: (k, v) => mem.set(k, v), values: () => [...mem.values()], del: (k) => mem.delete(k) };
     const a3 = createAuth({ store: fakeStore, secret: 'x' });
     ok(a3.publicUser(unit).missions.daily.day === today, 'publicUser에 missions 포함');
+    // 친구 필드가 없는 옛 계정도 안전하게 초기화
+    const legacy = { username: 'legacy', coins: 0, owned: { chars: [], boards: [] }, equipped: { char: 'rookie', board: 'classic', gear: 'board' }, settings: {}, keys: {}, stats: {}, daily: freshDaily(today), achievementsClaimed: [] };
+    ok(!('friends' in legacy) && a3.publicUser(legacy).friends.count === 0 && Array.isArray(legacy.friends) && Array.isArray(legacy.friendRequests) && Array.isArray(legacy.sentRequests), '옛 계정(friends 없음)도 안전 초기화 + 요약 반환');
     // 어제 날짜 데이터가 남아있으면 오늘 기준으로 초기화해서 보여준다
     unit.daily = { day: '2000-01-01', races: 9, podiums: 9, wins: 9, bestScore: 9999, onlineRaces: 9, claimed: ['finish1', 'podium1'] };
     const viewOld = a3.publicUser(unit).missions;
@@ -401,6 +404,75 @@ try {
     u.stats.wins = 0; u.stats.finishes = 2; u.stats.totalScore = 4999; u.stats.bestTimes = { alps: 60 }; u.owned = { chars: ['fox'], boards: [] };
     ok(claimReward(u, 'achievement', 'finish10', today).status === 400 && claimReward(u, 'achievement', 'maps5', today).status === 400 && claimReward(u, 'achievement', 'skins3', today).status === 400 && claimReward(u, 'achievement', 'score5000', today).status === 400, '미달성 업적 4종은 모두 400');
   }
+
+  console.log('\n[👥 친구]');
+  r = await api('/friends');
+  ok(r.status === 401, '로그인 없으면 친구 API 401');
+  r = await api('/friends', null, tok);
+  ok(r.status === 200 && Array.isArray(r.friends) && r.friends.length === 0 && r.requests.length === 0 && r.sent.length === 0, '친구 목록 초기 상태 (빈 배열)');
+  r = await api('/me', null, tok);
+  ok(r.user.friends && r.user.friends.count === 0 && r.user.friends.requests === 0, 'publicUser에 친구 요약(count/requests/sent) 포함');
+  r = await api('/friends/request', { username: '민수' }, tok);
+  ok(r.status === 400, '본인에게 친구 신청 400');
+  r = await api('/friends/request', { username: '없는유저' }, tok);
+  ok(r.status === 404, '없는 유저에게 친구 신청 404');
+  r = await api('/friends/request', { username: 'tester2' }, tok);
+  ok(r.status === 200 && r.accepted === false && r.sent.some((x) => x.username === 'tester2'), '친구 신청 보내기 (sent에 추가)');
+  r = await api('/friends/request', { username: 'TESTER2' }, tok);
+  ok(r.status === 409, '같은 유저에게 중복 신청 409');
+  r = await api('/friends', null, tok2);
+  ok(r.requests.length === 1 && r.requests[0].username === '민수', '상대(받은 요청) 목록에 표시');
+  r = await api('/me', null, tok2);
+  ok(r.user.friends?.requests === 1, '받은 요청 수가 publicUser 요약에 반영 (메뉴 배지용)');
+  r = await api('/friends/accept', { username: '민수' }, tok2);
+  ok(r.status === 200 && r.friends.some((x) => x.username === '민수') && r.requests.length === 0, '친구 요청 수락 → 친구 목록에 추가');
+  r = await api('/friends', null, tok);
+  ok(r.friends.some((x) => x.username === 'tester2') && r.sent.length === 0, '수락 시 양쪽 친구 목록에 추가 + 보낸 요청 정리');
+  r = await api('/friends/request', { username: 'tester2' }, tok);
+  ok(r.status === 409, '이미 친구인데 다시 신청 409');
+  r = await api('/friends/request', { username: '미션맨' }, tok);
+  ok(r.status === 200 && r.accepted === false, '민수 → 미션맨 친구 신청');
+  r = await api('/friends/request', { username: '민수' }, mTok);
+  ok(r.status === 200 && r.accepted === true && r.friends.some((x) => x.username === '민수'), '상대가 이미 보낸 요청에 신청 → 즉시 쌍방 친구 수락');
+  r = await api('/friends', null, tok);
+  ok(r.friends.some((x) => x.username === '미션맨') && r.sent.every((x) => x.username !== '미션맨') && r.requests.every((x) => x.username !== '미션맨'), '자동 수락 후 친구 추가 + 요청 목록 정리');
+  r = await api('/friends', null, mTok);
+  ok(r.friends.some((x) => x.username === '민수'), '상대(미션맨)도 친구 목록에 민수 포함');
+  r = await api('/friends/request', { username: '미션맨' }, tok2);
+  ok(r.status === 200 && r.accepted === false, 'tester2 → 미션맨 친구 신청');
+  r = await api('/friends/accept', { username: '민수' }, tok2);
+  ok(r.status === 404, '요청 없는 상대 수락 404');
+  r = await api('/friends/reject', { username: '민수' }, tok2);
+  ok(r.status === 404, '요청 없는 상대 거절 404');
+  r = await api('/friends/reject', { username: 'tester2' }, mTok);
+  ok(r.status === 200 && r.requests.length === 0, '받은 친구 요청 거절 → 목록에서 제거');
+  r = await api('/friends', null, tok2);
+  ok(r.sent.length === 0, '거절되면 보낸 요청도 제거');
+  // 온라인 방 접속 중인 친구에는 roomCode/state 포함
+  const F = client(); await F.open;
+  F.send({ t: 'auth', token: tok2 });
+  await F.wait((m) => m.t === 'authed');
+  F.send({ t: 'create', name: 'tester2', map: 'alps' });
+  const frRoom = await F.wait((m) => m.t === 'room');
+  r = await api('/friends', null, tok);
+  const f2 = r.friends.find((x) => x.username === 'tester2');
+  ok(f2 && f2.roomCode === frRoom.code && f2.state === 'lobby', `방에 있는 친구에 roomCode/state 포함 (${frRoom.code}/${f2?.state})`);
+  F.send({ t: 'ready', v: true });
+  await F.wait((m) => m.t === 'go', 8000);
+  r = await api('/friends', null, tok);
+  const f2b = r.friends.find((x) => x.username === 'tester2');
+  ok(f2b && f2b.roomCode === frRoom.code && f2b.state === 'race', `경기 중인 친구 state=race (${f2b?.state})`);
+  F.ws.close();
+  r = await api('/friends/remove', { username: 'tester2' }, tok);
+  ok(r.status === 200 && r.friends.every((x) => x.username !== 'tester2'), '친구 삭제 → 내 목록에서 제거');
+  r = await api('/friends', null, tok2);
+  ok(r.friends.every((x) => x.username !== '민수'), '친구 삭제 시 상대 목록에서도 제거');
+  r = await api('/friends/remove', { username: 'tester2' }, tok);
+  ok(r.status === 404, '이미 삭제한 친구 다시 삭제 404');
+  r = await api('/friends/request', { username: 'tester2' }, tok);
+  ok(r.status === 200 && r.accepted === false, '삭제 후 다시 친구 신청 가능');
+  r = await api('/friends/reject', { username: '민수' }, tok2);
+  ok(r.status === 200, '다시 신청된 요청 거절 200');
 
   console.log('\n[로그인 시도 제한]');
   let last;

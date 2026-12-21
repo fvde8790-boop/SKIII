@@ -36,6 +36,10 @@ export class Game {
   constructor({ scene, camera, audio, input, hud, settings, net, tier }) {
     Object.assign(this, { scene, camera, audio, input, hud, settings, net, tier });
     this.active = false;
+    this.finishSpectating = false;   // 완주 후 남은 친구들 관전 중
+    this.watchId = null;             // 👀 관전 대상 레이서 id
+    this.raceTime = 0;               // 관전 중 레이스 경과 시간(서버 T)
+    this.goFlash = 0;
   }
 
   start(cfg) {
@@ -48,11 +52,12 @@ export class Game {
     this.world = new World(this.scene, this.map, this.course, { quality: this.quality });
     this.fx = new FX(this.scene, [700, 1100, 1500][this.quality]);
     this.entries = new Map();
+    const spectate = this.mode === 'spectate';
     const total = cfg.racers.length;
     this.total = total;
     const seedBase = (Math.random() * 1e6) | 0;
     cfg.racers.forEach((rr, i) => {
-      const isMe = rr.id === cfg.meId;
+      const isMe = !spectate && rr.id === cfg.meId;
       const view = new RacerView(this.scene, { char: rr.char, board: rr.board, gear: rr.gear, name: rr.name, me: isMe });
       const e = { id: rr.id, name: rr.name, char: rr.char, board: rr.board, gear: rr.gear, ai: rr.ai, slot: rr.slot, view, me: isMe, buf: [], state: null, trail: boardById(rr.board).trail, spray: 0 };
       if (isMe || this.mode === 'solo') {
@@ -61,14 +66,18 @@ export class Game {
       }
       this.entries.set(rr.id, e);
     });
-    this.me = this.entries.get(cfg.meId);
-    this.phase = 'intro';
+    this.me = spectate ? null : this.entries.get(cfg.meId) || null;
+    this.finishSpectating = false;
+    this.watchId = cfg.watchId || null;
+    this.raceTime = cfg.elapsed || 0;
+    this.goFlash = 0;
+    this.phase = spectate ? (cfg.startPhase === 'run' ? 'run' : 'intro') : 'intro';
     this.introT = 0;
     this.introDur = (cfg.goIn || 4000) / 1000;
     this.lastCd = null;
     this.acc = 0; this.clock = 0; this.sendT = 0;
     this.finishShown = false; this.finishAt = 0; this.over = false; this.paused = false;
-    this.shake = 0; this.camYaw = 0; this.camPos = new THREE.Vector3(); this.camInit = false; this.orbit = 0;
+    this.shake = 0; this.camYaw = 0; this.camPos = new THREE.Vector3(); this.camInit = false; this.camPosInit = false; this.orbit = 0;
     this.fov = 62;
     // 🎬 리플레이: 메모리에 주행 기록 저장 (맵/코스 시드 포함)
     this.replayMode = false; this.replayState = null;
@@ -81,24 +90,27 @@ export class Game {
     this.input.enabled = false; this.input.clear();
     this.active = true;
     this.hud.setup({ total, map: this.map, length: this.course.length, mode: this.mode });
-    this.hud.show(true);
+    this.hud.show(!spectate);
     this.world.setViewport(window.innerHeight); this.fx.setViewport(window.innerHeight);
 
     // 첫 프레임 초기화
     for (const e of this.entries.values()) if (e.sim) e.view.update(this.simState(e), 0, this.course, this.camera.position);
     this.audio.startMusic(this.map.id);
 
-    if (this.mode === 'online') {
+    if (this.mode === 'online' || spectate) {
       this.offs = [
         this.net.on('snap', (m) => this.onSnap(m)),
         this.net.on('go', () => this.go()),
       ];
+      // 경기 중 관전 입장: start 직후 서버가 보낸 최신 스냅을 바로 반영
+      if (spectate && this.net.lastSnap && performance.now() - (this.net.lastSnapAt || 0) < 1000) this.onSnap(this.net.lastSnap);
     }
   }
 
   stop() {
     if (!this.active) return;
     if (this.replayMode) { this.replayMode = false; this.replayState = null; }
+    this.finishSpectating = false; this.watchId = null;
     this.active = false;
     this.offs?.forEach((f) => f()); this.offs = null;
     for (const e of this.entries.values()) e.view.dispose();
@@ -113,6 +125,10 @@ export class Game {
   resize() { this.world?.setViewport(window.innerHeight); this.fx?.setViewport(window.innerHeight); }
 
   go() {
+    if (this.mode === 'spectate') {
+      if (this.phase === 'intro') { this.phase = 'run'; this.goFlash = 1.2; this.audio.beep(true); }
+      return;
+    }
     if (this.phase !== 'intro') return;
     this.phase = 'run';
     this.input.enabled = true;
@@ -122,6 +138,7 @@ export class Game {
   }
 
   onSnap(m) {
+    if (Number.isFinite(m.T)) this.raceTime = m.T;
     const now = performance.now();
     for (const row of m.r) {
       const id = row[0];
@@ -251,6 +268,17 @@ export class Game {
     dt = Math.min(dt, 0.05);
     const now = performance.now();
     if (!this.paused) this.clock += dt;
+    if (this.goFlash > 0) this.goFlash = Math.max(0, this.goFlash - dt);
+
+    // 👀 관전 모드(경기 중 입장 · 완주 후 남은 친구 관전)
+    if (this.mode === 'spectate' || this.finishSpectating) {
+      if (this.phase === 'intro') {
+        if (!this.paused) this.introT += dt;
+        if (this.mode === 'spectate' && this.introDur - this.introT <= 0) { this.phase = 'run'; this.goFlash = 1.2; this.audio.beep(true); }
+      }
+      this.updateSpectateViews(dt, now);
+      return;
+    }
 
     // 인트로/카운트다운
     if (this.phase === 'intro') {
@@ -298,6 +326,62 @@ export class Game {
 
     // 솔로: 완주 후 결과
     if (this.mode === 'solo' && this.finishShown && !this.over && this.clock - this.finishAt > 3.4) this.finishSolo();
+  }
+
+  // 👀 관전: 모든 레이서를 서버 스냅샷으로 보간하고 관전 대상 선수를 추격 카메라로 비춘다
+  updateSpectateViews(dt, now) {
+    const camPos = this.camera.position;
+    for (const e of this.entries.values()) {
+      const s = e.sim ? this.simState(e) : this.remoteState(e, now);
+      if (!s) { e.view.group.visible = false; e.view.trail.visible = false; e.state = null; continue; }
+      e.view.group.visible = true; e.view.trail.visible = true;
+      e.state = s;
+      e.view.update(s, this.paused ? 0 : dt, this.course, camPos);
+      if (!this.paused) this.emitFx(e, s, dt);
+    }
+    let w = this.entries.get(this.watchId);
+    if (!w || !w.state) {
+      const list = [...this.entries.values()].filter((e) => e.state);
+      w = list.find((e) => !e.state.finished) || list[0] || null;
+      if (w) { this.watchId = w.id; this.camInit = false; this.camPosInit = false; }
+    }
+    if (w?.state) {
+      const s = w.state;
+      this.updateCamera(dt, s, true);
+      this.world.update(dt, this.clock, { x: s.x, y: s.y, p: s.p }, this.camera);
+      const sp = clamp(s.v / 44, 0, 1);
+      this.audio.setRide((this.phase === 'run' || this.phase === 'done') ? sp : 0, s.grounded && !s.crash, clamp(Math.abs(s.psi) / 0.9, 0, 1));
+    }
+    if (!this.paused) this.fx.update(dt);
+  }
+
+  // 온라인 완주 후 아직 달리고 있는 다른 사람 플레이어가 있는지
+  canSpectateOthers() {
+    if (this.mode !== 'online' || !this.me) return false;
+    for (const e of this.entries.values()) {
+      if (e.me || e.ai) continue;
+      if (!e.state || !e.state.finished) return true;
+    }
+    return false;
+  }
+
+  // 👀 완주 후 남은 친구들 관전 시작 (이미 받고 있던 스냅샷/뷰를 그대로 활용)
+  beginFinishSpectate() {
+    if (!this.active || this.mode !== 'online' || this.finishSpectating) return false;
+    if (!this.canSpectateOthers()) return false;
+    let target = null;
+    for (const x of this.ranking()) {
+      const e = x.e;
+      if (!e.me && !e.ai && e.state && !e.state.finished) { target = e; break; }
+    }
+    if (!target) for (const e of this.entries.values()) if (!e.me && e.state && !e.state.finished) { target = e; break; }
+    if (!target) return false;
+    this.finishSpectating = true;
+    this.watchId = target.id;
+    this.input.enabled = false; this.input.clear();
+    this.hud.show(false);
+    this.camInit = false; this.camPosInit = false;
+    return true;
   }
 
   step(dt) {
@@ -388,7 +472,7 @@ export class Game {
     this.finishShown = true;
     this.finishAt = this.clock;
     const place = this.currentPlace();
-    this.hud.finish(place, this.total, this.me.sim.finTime);
+    this.hud.finish(place, this.total, this.me.sim.finTime, this.mode === 'online' && this.canSpectateOthers());
     this.audio.finish();
     this.input.enabled = false;
     const s = this.me.sim;

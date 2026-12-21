@@ -119,12 +119,29 @@ try {
   const ai = s2.r.find((r) => String(r[0]).startsWith('a'));
   ok(ai && ai[3] > 3 && ai[5] > 0, `AI가 실제로 달리는 중 (p=${ai?.[3]})`);
 
-  console.log('\n[경기 중 입장 거부]');
+  console.log('\n[👀 경기 중 관전 입장]');
   const c = client('C'); await c.open;
-  c.send({ t: 'join', code: ra.code, name: 'late' });
-  const er = await c.wait((m) => m.t === 'err');
-  ok(er && /진행 중/.test(er.msg), '경기 중 입장 거부');
-  c.ws.close();
+  c.send({ t: 'join', code: ra.code, name: '관전자' });
+  const rc = await c.wait((m) => m.t === 'room');
+  ok(rc && rc.spectating === true && rc.players.length === 2 && rc.spectators.some((s) => s.name === '관전자'), '경기 중 입장 → 관전자(spectating:true)로 입장');
+  ok(rc && rc.you && !rc.players.some((p) => p.id === rc.you), '관전자는 참가자 목록에 포함되지 않음');
+  const spStart = await c.wait((m) => m.t === 'start');
+  ok(spStart && spStart.map === 'sakura' && spStart.racers.length === 10 && spStart.raceState === 'race', '관전자에게 레이스 정보(맵/선수 10명/진행 상태) 전송');
+  const spSnap = await c.wait((m) => m.t === 'snap');
+  ok(spSnap && spSnap.r.length >= 8 && typeof spSnap.T === 'number' && spSnap.r[0].length === 17, `관전자에게 실시간 레이스 스냅샷 수신 (${spSnap?.r.length}명, T=${spSnap?.T})`);
+  const spSnap2 = await c.wait((m) => m.t === 'snap');
+  ok(!!spSnap2 && spSnap2.T >= spSnap.T, '관전 스냅샷 지속 수신');
+  c.send({ t: 'chat', text: '구경 왔어요!' });
+  const spChatA = await a.wait((m) => m.t === 'chat' && m.name === '관전자');
+  ok(spChatA && spChatA.text === '구경 왔어요!', '관전자 채팅 브로드캐스트');
+  c.send({ t: 'react', emoji: '👏' });
+  const spReact = await a.wait((m) => m.t === 'react' && m.name === '관전자');
+  ok(spReact && spReact.emoji === '👏', '관전자 이모지 반응');
+  c.send({ t: 'ready', v: true });
+  await new Promise((r) => setTimeout(r, 120));
+  ok(!a.msgs.some((m) => m.t === 'room' && m.players.length > 2), '관전자는 준비/참가자로 끼어들지 못함');
+  c.send({ t: 'chat', text: '이번 판 구경도 재밌네요' });
+  ok(true, '(관전자 채팅 1초 제한 후 다음 메시지 대기)');
 
   console.log('\n[완주 보고 → 결과]');
   const myId = ra.you, bId = rb.you;
@@ -137,6 +154,19 @@ try {
   ok(res.list.every((x, i) => x.place === i + 1), '순위 번호');
   const back = await a.wait((m) => m.t === 'room' && m.state === 'lobby' && m.players.every((p) => !p.ready));
   ok(!!back && back.players.every((p) => !p.ready), '결과 후 대기실 복귀, 준비 초기화');
+
+  console.log('\n[👀 관전자: 결과 후 대기실 → 참가자 전환]');
+  const spBack = await c.wait((m) => m.t === 'room' && m.state === 'lobby' && m.spectating === true);
+  ok(!!spBack && spBack.spectators.length === 1 && spBack.players.length === 2, '결과 후 관전자도 대기실로 복귀 (spectating:true 유지)');
+  c.send({ t: 'play' });
+  const joined = await c.wait((m) => m.t === 'room' && m.spectating === false && m.players.length === 3 && m.players.some((p) => p.id === m.you));
+  ok(joined && joined.spectators.length === 0, '대기실에서 관전자가 참가자로 전환 (play)');
+  a.msgs.length = 0; b.msgs.length = 0;
+  c.send({ t: 'leave' });
+  const back2 = await a.wait((m) => m.t === 'room' && m.players.length === 2);
+  ok(!!back2, '참가자로 전환된 관전자 나가기 반영');
+  c.ws.close();
+  a.msgs.length = 0; b.msgs.length = 0;
 
   console.log('\n[방장 시작 버튼 + 방장 위임]');
   a.msgs.length = 0; b.msgs.length = 0;

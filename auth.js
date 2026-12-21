@@ -16,7 +16,7 @@ const NAME_RE = /^[A-Za-z0-9가-힣_-]{2,12}$/;
 const COUPON_RE = /^[A-Z0-9_-]{2,20}$/;
 const SETTING_VALUES = { quality: ['auto', 'high', 'medium', 'low'], showFps: ['on', 'off'], music: ['on', 'off'], sound: ['on', 'off'], autoFs: ['on', 'off'] };
 
-export function createAuth({ store, secret }) {
+export function createAuth({ store, secret, presence }) {
   const key = (name) => String(name ?? '').trim().toLowerCase();
   const ADMIN_NAME = (process.env.ADMIN_NAME || '패이드').toLowerCase();
   const isAdmin = (a) => !!a && key(a.username) === ADMIN_NAME;
@@ -46,11 +46,39 @@ export function createAuth({ store, secret }) {
     if (isFree(kind, id)) return true;
     return !!acct && owned(acct, kind).includes(id);
   }
+  // ---------------------------------------------------------- 👥 친구
+  // 계정에 friends / friendRequests(받은 요청) / sentRequests(보낸 요청) — 키(소문자 닉네임) 배열
+  function ensureFriends(a) {
+    if (!Array.isArray(a.friends)) a.friends = [];
+    if (!Array.isArray(a.friendRequests)) a.friendRequests = [];
+    if (!Array.isArray(a.sentRequests)) a.sentRequests = [];
+    const clean = (list) => [...new Set(list.filter((x) => typeof x === 'string' && x))];
+    a.friends = clean(a.friends);
+    a.friendRequests = clean(a.friendRequests);
+    a.sentRequests = clean(a.sentRequests);
+    return a;
+  }
+  const friendName = (k) => store.get(k)?.username || null;
+  function friendView(a) {
+    ensureFriends(a);
+    return {
+      friends: a.friends.map((k) => {
+        const acct = store.get(k);
+        if (!acct) return null;
+        const p = presence ? presence(k) : null;
+        return { username: acct.username, roomCode: p?.roomCode || null, state: p?.state || null };
+      }).filter(Boolean),
+      requests: a.friendRequests.map(friendName).filter(Boolean).map((username) => ({ username })),
+      sent: a.sentRequests.map(friendName).filter(Boolean).map((username) => ({ username })),
+    };
+  }
   function publicUser(a) {
+    ensureFriends(a);
     return {
       username: a.username, coins: a.coins, admin: isAdmin(a),
       owned: { chars: [...new Set([...FREE_CHARS, ...a.owned.chars])], boards: [...new Set([...FREE_BOARDS, ...a.owned.boards])] },
       equipped: a.equipped, settings: a.settings, keys: a.keys, touch: sanitizeTouch(a.touch), stats: a.stats,
+      friends: { count: a.friends.filter((k) => store.has(k)).length, requests: a.friendRequests.filter((k) => store.has(k)).length, sent: a.sentRequests.filter((k) => store.has(k)).length },
       missions: missionsView(a),
     };
   }
@@ -177,6 +205,7 @@ export function createAuth({ store, secret }) {
         settings: {}, keys: sanitizeKeys(null),
         stats: { races: 0, finishes: 0, wins: 0, podiums: 0, totalScore: 0, bestTimes: {}, bestScores: {} },
         daily: freshDaily(kstDay()), achievementsClaimed: [],
+        friends: [], friendRequests: [], sentRequests: [],
       };
       save(a);
       res.json({ token: makeToken(k), user: publicUser(a) });
@@ -290,6 +319,77 @@ export function createAuth({ store, secret }) {
     res.json({ rewardCoins: c.coins, user: publicUser(a) });
   });
 
+  // ---------------------------------------------------------- 👥 친구 API
+  const resolveFriend = (req, res) => {
+    const raw = req.body?.username;
+    const k = typeof raw === 'string' ? key(raw) : '';
+    if (!k) { res.status(400).json({ error: '닉네임을 입력해 주세요.' }); return null; }
+    if (k === key(req.acct.username)) { res.status(400).json({ error: '본인에게는 할 수 없어요.' }); return null; }
+    const acct = getAccount(k);
+    if (!acct) { res.status(404).json({ error: '없는 사용자예요.' }); return null; }
+    ensureFriends(req.acct); ensureFriends(acct);
+    return { k, acct };
+  };
+
+  router.get('/friends', authed, (req, res) => res.json(friendView(req.acct)));
+
+  router.post('/friends/request', authed, (req, res) => {
+    const t = resolveFriend(req, res); if (!t) return;
+    const a = req.acct, meK = key(a.username);
+    if (a.friends.includes(t.k)) return res.status(409).json({ error: '이미 친구예요.' });
+    // 상대가 이미 나에게 요청을 보내 뒀다면 → 즉시 쌍방 친구 수락
+    if (a.friendRequests.includes(t.k) || t.acct.sentRequests.includes(meK)) {
+      a.friendRequests = a.friendRequests.filter((x) => x !== t.k);
+      t.acct.sentRequests = t.acct.sentRequests.filter((x) => x !== meK);
+      if (!a.friends.includes(t.k)) a.friends.push(t.k);
+      if (!t.acct.friends.includes(meK)) t.acct.friends.push(meK);
+      save(a); save(t.acct);
+      return res.json({ ok: true, accepted: true, ...friendView(a), user: publicUser(a) });
+    }
+    if (a.sentRequests.includes(t.k) || t.acct.friendRequests.includes(meK)) return res.status(409).json({ error: '이미 친구 요청을 보냈어요.' });
+    a.sentRequests.push(t.k);
+    t.acct.friendRequests.push(meK);
+    save(a); save(t.acct);
+    res.json({ ok: true, accepted: false, ...friendView(a), user: publicUser(a) });
+  });
+
+  router.post('/friends/accept', authed, (req, res) => {
+    const t = resolveFriend(req, res); if (!t) return;
+    const a = req.acct, meK = key(a.username);
+    if (!a.friendRequests.includes(t.k)) return res.status(404).json({ error: '친구 요청이 없어요.' });
+    a.friendRequests = a.friendRequests.filter((x) => x !== t.k);
+    t.acct.sentRequests = t.acct.sentRequests.filter((x) => x !== meK);
+    if (!a.friends.includes(t.k)) a.friends.push(t.k);
+    if (!t.acct.friends.includes(meK)) t.acct.friends.push(meK);
+    save(a); save(t.acct);
+    res.json({ ok: true, ...friendView(a), user: publicUser(a) });
+  });
+
+  router.post('/friends/reject', authed, (req, res) => {
+    const t = resolveFriend(req, res); if (!t) return;
+    const a = req.acct, meK = key(a.username);
+    if (!a.friendRequests.includes(t.k)) return res.status(404).json({ error: '친구 요청이 없어요.' });
+    a.friendRequests = a.friendRequests.filter((x) => x !== t.k);
+    t.acct.sentRequests = t.acct.sentRequests.filter((x) => x !== meK);
+    save(a); save(t.acct);
+    res.json({ ok: true, ...friendView(a), user: publicUser(a) });
+  });
+
+  router.post('/friends/remove', authed, (req, res) => {
+    const t = resolveFriend(req, res); if (!t) return;
+    const a = req.acct, meK = key(a.username);
+    if (!a.friends.includes(t.k)) return res.status(404).json({ error: '친구가 아니에요.' });
+    const without = (list, x) => list.filter((y) => y !== x);
+    a.friends = without(a.friends, t.k);
+    t.acct.friends = without(t.acct.friends, meK);
+    a.friendRequests = without(a.friendRequests, t.k);
+    a.sentRequests = without(a.sentRequests, t.k);
+    t.acct.friendRequests = without(t.acct.friendRequests, meK);
+    t.acct.sentRequests = without(t.acct.sentRequests, meK);
+    save(a); save(t.acct);
+    res.json({ ok: true, ...friendView(a), user: publicUser(a) });
+  });
+
   // ---------------------------------------------------------- 관리자 전용
   const admin = express.Router();
   admin.use(authed, adminOnly);
@@ -328,6 +428,15 @@ export function createAuth({ store, secret }) {
     if (!target) return res.status(404).json({ error: '없는 계정이에요.' });
     if (isAdmin(target)) return res.status(400).json({ error: '관리자 계정은 삭제할 수 없어요.' });
     store.del(k);
+    // 삭제된 계정을 친구/요청 목록에서도 정리
+    for (const other of store.values()) {
+      if (!Array.isArray(other.friends) && !Array.isArray(other.friendRequests) && !Array.isArray(other.sentRequests)) continue;
+      ensureFriends(other);
+      const nf = other.friends.filter((x) => x !== k); const nr = other.friendRequests.filter((x) => x !== k); const ns = other.sentRequests.filter((x) => x !== k);
+      if (nf.length !== other.friends.length || nr.length !== other.friendRequests.length || ns.length !== other.sentRequests.length) {
+        other.friends = nf; other.friendRequests = nr; other.sentRequests = ns; save(other);
+      }
+    }
     res.json({ ok: true });
   });
 

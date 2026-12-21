@@ -36,7 +36,17 @@ if (!secret) {
   console.warn('⚠️  AUTH_SECRET 이 없어서 임시 키를 만들었어요. 서버가 재시작되면 모두 다시 로그인해야 해요. (Render에서는 환경변수로 설정하세요)');
 }
 if (store.kind === 'file') console.warn('⚠️  DATABASE_URL 이 없어서 파일 저장소를 써요. Render 무료 플랜에서는 재시작/재배포 때 계정이 사라져요. README의 "계정 저장" 항목을 보세요.');
-const auth = createAuth({ store, secret });
+// 친구 목록의 온라인 방 접속 상태 (rooms는 아래에서 선언되지만 요청 시점에는 이미 초기화됨)
+const auth = createAuth({
+  store, secret,
+  presence: (k) => {
+    for (const r of rooms.values()) {
+      for (const p of r.players.values()) if (p.userKey === k) return { roomCode: r.code, state: r.state };
+      for (const s of r.spectators.values()) if (s.userKey === k) return { roomCode: r.code, state: r.state };
+    }
+    return null;
+  },
+});
 console.log(`계정 저장소: ${store.kind} (계정 ${store.size()}개)`);
 
 // ---------------------------------------------------------------- HTTP
@@ -85,6 +95,7 @@ class Room {
   constructor(code) {
     this.code = code;
     this.players = new Map();     // id -> player
+    this.spectators = new Map();  // id -> 👀 관전자 (경기 중 입장 / 완주 후 관전)
     this.hostId = null;
     this.state = 'lobby';         // lobby | countdown | race
     this.settings = { map: 'alps', diff: 'normal', fill: true };
@@ -98,6 +109,7 @@ class Room {
   broadcast(obj) {
     const s = JSON.stringify(obj);
     for (const p of this.players.values()) if (p.ws.readyState === 1) p.ws.send(s);
+    for (const v of this.spectators.values()) if (v.ws.readyState === 1) v.ws.send(s);
   }
 
   voteCounts() {
@@ -122,11 +134,13 @@ class Room {
       players: [...this.players.values()].map((p) => ({
         id: p.id, name: p.name, char: p.char, board: p.board, gear: p.gear, ready: p.ready, host: p.id === this.hostId,
       })),
+      spectators: [...this.spectators.values()].map((s) => ({ id: s.id, name: s.name })),
     };
   }
   pushInfo() {
     const base = this.info();
-    for (const p of this.players.values()) send(p.ws, { ...base, you: p.id, myVote: this.votes.get(p.id) || null });
+    for (const p of this.players.values()) send(p.ws, { ...base, you: p.id, spectating: false, myVote: this.votes.get(p.id) || null });
+    for (const s of this.spectators.values()) send(s.ws, { ...base, you: s.id, spectating: true, myVote: null });
   }
 
   addChat(entry) {
@@ -143,14 +157,38 @@ class Room {
     return p;
   }
 
+  // 👀 경기 중 입장한 관전자
+  addSpectator(ws, prof) {
+    const id = 'v' + this.nextId++;
+    const v = { id, ws, userKey: ws.user || null, spectating: true, name: prof.name, char: prof.char, board: prof.board, gear: prof.gear };
+    this.spectators.set(id, v);
+    ws.room = this; ws.pid = id;
+    return v;
+  }
+
+  // 대기실에서 관전자 → 다음 판 참가자로 전환
+  promote(v) {
+    if (!v || !this.spectators.has(v.id) || this.state !== 'lobby' || this.players.size >= MAX_RACERS) return null;
+    this.spectators.delete(v.id);
+    const p = { userKey: v.userKey, id: v.id, ws: v.ws, name: v.name, char: v.char, board: v.board, gear: v.gear, ready: false, snap: null, finished: false, finTime: 0 };
+    this.players.set(p.id, p);
+    if (!this.hostId) this.hostId = p.id;
+    return p;
+  }
+
   remove(id) {
     const p = this.players.get(id);
-    if (!p) return;
+    if (!p) {
+      if (!this.spectators.delete(id)) return;
+      if (this.players.size === 0 && this.spectators.size === 0) { this.destroy(); return; }
+      this.pushInfo();
+      return;
+    }
     this.players.delete(id);
     this.votes.delete(id);
     if (this.race) this.race.racers.delete(id);
-    if (this.players.size === 0) { this.destroy(); return; }
-    if (this.hostId === id) this.hostId = this.players.keys().next().value;
+    if (this.players.size === 0 && this.spectators.size === 0) { this.destroy(); return; }
+    if (this.hostId === id) this.hostId = this.players.keys().next().value ?? null;
     this.pushInfo();
     if (this.state === 'lobby') this.checkAutoStart();
   }
@@ -159,6 +197,7 @@ class Room {
     this.timers.forEach(clearTimeout);
     this.timers = [];
     this.race = null;
+    this.spectators.clear();
     rooms.delete(this.code);
   }
 
@@ -200,10 +239,39 @@ class Room {
     }
 
     this.state = 'countdown';
-    this.race = { course, map, diff, racers, roster, total, startedAt: 0, firstFinishAt: 0, lastHumanFinishAt: 0, tick: 0, acc: 0, last: 0 };
-    this.broadcast({ t: 'start', map: map.id, diff: diff.id, racers: roster, total, goIn: COUNTDOWN_MS });
+    this.race = { course, map, diff, racers, roster, total, countdownAt: Date.now(), startedAt: 0, firstFinishAt: 0, lastHumanFinishAt: 0, tick: 0, acc: 0, last: 0 };
+    this.broadcast(this.racePayload());
     this.pushInfo();
     this.timers.push(setTimeout(() => this.go(), COUNTDOWN_MS));
+  }
+
+  // 경기 중 늦게 입장한 관전자에게 보낼 레이스 정보 (남은 카운트다운/경과 시간 포함)
+  racePayload(extra = {}) {
+    const R = this.race;
+    if (!R) return null;
+    const counting = this.state === 'countdown';
+    return {
+      t: 'start', map: R.map.id, diff: R.diff.id, racers: R.roster, total: R.total,
+      goIn: counting ? Math.max(0, COUNTDOWN_MS - (Date.now() - R.countdownAt)) : 0,
+      elapsed: this.state === 'race' ? (Date.now() - R.startedAt) / 1000 : 0,
+      raceState: this.state, ...extra,
+    };
+  }
+
+  // 카운트다운 중인 관전자에게도 초기 위치를 보여 줄 스냅샷 행
+  snapRows() {
+    const R = this.race;
+    if (!R) return [];
+    const rows = [];
+    for (const [id, e] of R.racers) {
+      if (e.kind === 'ai') rows.push([id, ...racerSnap(e.r)]);
+      else if (e.player.snap) rows.push([id, ...e.player.snap]);
+      else {
+        const init = createRacer(R.course, id, e.slot, R.total);
+        rows.push([id, ...racerSnap(init)]);
+      }
+    }
+    return rows;
   }
 
   go() {
@@ -246,12 +314,8 @@ class Room {
 
   sendSnap() {
     const R = this.race;
-    const rows = [];
-    for (const [id, e] of R.racers) {
-      if (e.kind === 'ai') rows.push([id, ...racerSnap(e.r)]);
-      else if (e.player.snap) rows.push([id, ...e.player.snap]);
-    }
-    this.broadcast({ t: 'snap', T: Math.round((Date.now() - R.startedAt) / 10) / 100, r: rows });
+    if (!R) return;
+    this.broadcast({ t: 'snap', T: Math.round((Date.now() - R.startedAt) / 10) / 100, r: this.snapRows() });
   }
 
   checkEnd() {
@@ -331,7 +395,8 @@ wss.on('connection', (ws) => {
     try { m = JSON.parse(raw); } catch { return; }
     if (!m || typeof m.t !== 'string') return;
     const room = ws.room;
-    const me = room?.players.get(ws.pid);
+    const player = room ? room.players.get(ws.pid) || null : null;   // 참가자
+    const me = player || (room ? room.spectators.get(ws.pid) || null : null);   // 참가자 또는 👀 관전자
 
     switch (m.t) {
       case 'auth': {
@@ -358,16 +423,35 @@ wss.on('connection', (ws) => {
         const code = String(m.code || '').toUpperCase().trim();
         const r = rooms.get(code);
         if (!r) return send(ws, { t: 'err', msg: `'${code}' 방을 찾을 수 없어요.` });
-        if (r.state !== 'lobby') return send(ws, { t: 'err', msg: '이미 경기가 진행 중인 방이에요.' });
+        if (r.state !== 'lobby') {
+          // 👀 경기 중(카운트다운·레이스) 입장 → 관전자로 입장
+          r.addSpectator(ws, profile(m, ws));
+          r.pushInfo();
+          if (r.race) {
+            send(ws, r.racePayload({ spectating: true }));
+            const T = r.state === 'race' ? Math.round((Date.now() - r.race.startedAt) / 10) / 100 : 0;
+            send(ws, { t: 'snap', T, r: r.snapRows() });
+          }
+          break;
+        }
         if (r.players.size >= MAX_RACERS) return send(ws, { t: 'err', msg: '방이 가득 찼어요 (최대 10명).' });
         r.add(ws, profile(m, ws));
         r.pushInfo();
         break;
       }
+      case 'play': {
+        // 대기실에서 관전자가 다음 판 참가자로 전환
+        if (!me || !me.spectating) return;
+        if (room.state !== 'lobby') return send(ws, { t: 'err', msg: '경기가 끝나면 참가할 수 있어요! 대기실에서 기다려 주세요.' });
+        if (room.players.size >= MAX_RACERS) return send(ws, { t: 'err', msg: '방이 가득 찼어요 (최대 10명).' });
+        if (!room.promote(me)) return;
+        room.pushInfo();
+        break;
+      }
       case 'profile': {
-        if (!me || room.state !== 'lobby') return;
-        const pr = profile({ ...m, name: m.name ?? me.name }, ws);
-        me.name = pr.name; me.char = pr.char; me.board = pr.board; me.gear = pr.gear;
+        if (!player || room.state !== 'lobby') return;
+        const pr = profile({ ...m, name: m.name ?? player.name }, ws);
+        player.name = pr.name; player.char = pr.char; player.board = pr.board; player.gear = pr.gear;
         room.pushInfo();
         break;
       }
@@ -392,7 +476,7 @@ wss.on('connection', (ws) => {
         break;
       }
       case 'vote': {
-        if (!me || room.state !== 'lobby') return;
+        if (!player || room.state !== 'lobby') return;
         const mapId = String(m.mapId ?? '');
         if (!MAP_IDS.includes(mapId)) return;
         if (room.votes.get(me.id) === mapId) room.votes.delete(me.id);     // 같은 맵을 한 번 더 누르면 투표 취소
@@ -401,7 +485,7 @@ wss.on('connection', (ws) => {
         break;
       }
       case 'applyVote': {
-        if (!me || room.hostId !== me.id || room.state !== 'lobby') return;
+        if (!player || room.hostId !== player.id || room.state !== 'lobby') return;
         const top = room.voteTop();
         if (!top) return;
         room.settings.map = top;
@@ -411,14 +495,14 @@ wss.on('connection', (ws) => {
         break;
       }
       case 'ready': {
-        if (!me || room.state !== 'lobby') return;
-        me.ready = !!m.v;
+        if (!player || room.state !== 'lobby') return;
+        player.ready = !!m.v;
         room.pushInfo();
         room.checkAutoStart();
         break;
       }
       case 'settings': {
-        if (!me || room.hostId !== me.id || room.state !== 'lobby') return;
+        if (!player || room.hostId !== player.id || room.state !== 'lobby') return;
         if (m.map !== undefined) {
           const nm = pickId(m.map, MAP_IDS);
           if (nm !== room.settings.map) { room.settings.map = nm; room.votes.clear(); }
@@ -430,12 +514,12 @@ wss.on('connection', (ws) => {
         break;
       }
       case 'start': {
-        if (!me || room.hostId !== me.id) return;
+        if (!player || room.hostId !== player.id) return;
         room.start();
         break;
       }
       case 's': {
-        if (me) room.onPlayerSnap(me, m.a);
+        if (player) room.onPlayerSnap(player, m.a);
         break;
       }
       case 'leave': {
