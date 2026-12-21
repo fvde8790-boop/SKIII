@@ -22,7 +22,7 @@ export class UI {
   constructor(app) {
     this.app = app;
     this.el = {};
-    for (const n of ['title', 'solo', 'custom', 'online', 'lobby', 'results', 'settings', 'auth', 'account', 'shop', 'leaderboard', 'admin', 'missions']) this.el[n] = $('#s-' + n);
+    for (const n of ['title', 'menu', 'solo', 'custom', 'online', 'lobby', 'results', 'settings', 'auth', 'account', 'shop', 'leaderboard', 'admin', 'missions']) this.el[n] = $('#s-' + n);
     this.current = null;
     this.chatDraft = '';
     this.rpSeeking = false;
@@ -159,25 +159,47 @@ export class UI {
     const badge = cc ? `<span class="m-badge" aria-label="받을 보상 ${cc}개">${cc}</span>` : '';
     return `<button class="btn" data-act="go" data-to="missions"><span class="ico">⚡</span><span>미션 · 업적${badge}${withSmall ? '<small>데일리 미션 · 업적 보상</small>' : ''}</span></button>`;
   }
+  claimableCount() { return this.app.account.user?.missions?.claimableCount || 0; }
   render_title() {
     const e = this.el.title;
-    const u = this.app.account.user;
+    const cc = this.claimableCount();
     e.innerHTML = `
       <div class="corner">${this.coinChip()}${this.fsBtn()}</div>
       <div class="title-left">
         <div><div class="logo" aria-label="SKIII">SKIII</div><div class="tag">3D SKI RACING</div></div>
         <div class="menu">
-          <button class="btn primary big" data-act="go" data-to="solo"><span class="ico">⛷️</span><span>혼자 달리기<small>AI 9명과 레이스</small></span></button>
-          <button class="btn" data-act="online-open"><span class="ico">🌐</span><span>온라인 레이스<small>방 만들기 · 대기실 · 준비</small></span></button>
-          <button class="btn" data-act="lb-open"><span class="ico">🏆</span><span>글로벌 순위표<small>13개 코스 최단 시간 · 최고 점수</small></span></button>
-          ${this.missionBtn(true)}
-          <button class="btn" data-act="go" data-to="custom"><span class="ico">🎨</span><span>라이더 꾸미기<small>캐릭터 · 보드 스킨</small></span></button>
-          <button class="btn" data-act="go" data-to="shop"><span class="ico">🛒</span><span>스킨 상점<small>코인으로 스킨 구매</small></span></button>
-          ${u?.admin ? '<button class="btn admin-btn" data-act="admin-open"><span class="ico">👑</span><span>관리자 패널<small>계정 관리 · 보상 코드 발급</small></span></button>' : ''}
-          <button class="btn ghost" data-act="go" data-to="settings"><span class="ico">⚙️</span><span>설정</span></button>
+          <button class="btn primary big" data-act="go" data-to="solo"><span class="ico">🎿</span><span>솔로 플레이<small>AI 9명과 레이스</small></span></button>
+          <button class="btn" data-act="online-open"><span class="ico">🌐</span><span>온라인<small>방 만들기 · 대기실 · 준비</small></span></button>
+          <button class="btn" data-act="go" data-to="custom"><span class="ico">🎛️</span><span>커스텀<small>캐릭터 · 보드 스킨</small></span></button>
+          <button class="btn ghost menu-open-btn" data-act="go" data-to="menu" aria-label="메뉴${cc ? ` (받을 보상 ${cc}개)` : ''}"><span class="ico">☰</span><span>메뉴<small>상점 · 미션 · 순위표 · 설정</small></span>${cc ? `<span class="m-badge menu-dot" aria-label="받을 보상 ${cc}개">${cc}</span>` : ''}</button>
         </div>
       </div>
       <div class="title-foot">점프대로 날아올라 스핀·플립·그랩 트릭을 터뜨려 보세요 · ${this.app.input.label('left').split(' / ')[0]}${this.app.input.label('right').split(' / ')[0]} 조향 · ${this.app.input.label('jump').split(' / ')[0]} 점프 · ${this.app.input.label('boost').split(' / ')[0]} 부스트</div>`;
+    this.bind(e);
+  }
+
+  // ------------------------------------------------------------ ☰ 메뉴
+  render_menu() {
+    const e = this.el.menu;
+    const u = this.app.account.user;
+    const cc = this.claimableCount();
+    const badge = cc ? `<span class="m-badge" aria-label="받을 보상 ${cc}개">${cc}</span>` : '';
+    const item = (ico, title, desc, attrs, extra = '', cls = '') => `<button class="btn menu-item ${cls}" ${attrs}><span class="ico">${ico}</span><span class="mi-txt"><b>${title}${extra}</b><small>${desc}</small></span><span class="mi-arrow" aria-hidden="true">›</span></button>`;
+    e.innerHTML = `
+      <div class="panel glass menu-panel">
+        <div class="lb-head">
+          <div><h2>☰ 메뉴</h2><div class="sub">${u ? `${u.admin ? '👑 ' : ''}${esc(u.username)} · 🪙 ${u.coins.toLocaleString()}` : '게스트로 플레이 중 · 로그인하면 코인과 스킨을 계정에 저장해요'}</div></div>
+          <button class="btn ghost" data-act="title">← 뒤로</button>
+        </div>
+        <div class="menu-grid">
+          ${item('🛍️', '상점', '코인으로 캐릭터 · 보드 스킨 구매', 'data-act="go" data-to="shop"')}
+          ${item('⚡', '미션 · 업적', cc ? `받을 보상 ${cc}개가 기다려요!` : '데일리 미션 · 업적 보상', 'data-act="go" data-to="missions"', badge)}
+          ${item('🏆', '글로벌 순위표', '13개 코스 최단 시간 · 최고 점수', 'data-act="lb-open"')}
+          ${item('👤', '계정 · 🎁 코드', u ? '내 기록 · 보상 코드 입력' : '로그인 / 가입하고 코인 모으기', u ? 'data-act="go" data-to="account"' : 'data-act="auth-open"')}
+          ${item('⚙️', '설정', '그래픽 · 소리 · 키 · 터치 버튼 배치', 'data-act="go" data-to="settings"')}
+          ${u?.admin ? item('👑', '관리자 패널', '계정 관리 · 보상 코드 발급', 'data-act="admin-open"', '', 'admin-btn') : ''}
+        </div>
+      </div>`;
     this.bind(e);
   }
 

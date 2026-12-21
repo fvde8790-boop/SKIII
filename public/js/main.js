@@ -62,7 +62,7 @@ class App {
     this.game = new Game({ scene: this.scene, camera: this.camera, audio: this.audio, input: this.input, hud: this.hud, settings: this.settings, net: this.net, tier: () => this.tier() });
     this.showroom = null; this.showT = 0; this.shiftX = 0;
 
-    this.account.onChange = () => { if (['title', 'shop', 'account', 'custom'].includes(this.ui.current)) this.ui.show(this.ui.current); };
+    this.account.onChange = () => { if (['title', 'menu', 'shop', 'account', 'custom'].includes(this.ui.current)) this.ui.show(this.ui.current); };
     applyTouch(this.touch);
     this.bindGlobal();
     this.bindNet();
