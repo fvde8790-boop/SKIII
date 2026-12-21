@@ -11,6 +11,12 @@ import { FX } from './fx.js';
 import { clamp, lerp, shuffle, mulberry32 } from '/shared/rng.js';
 
 const wrapPi = (a) => { while (a > Math.PI) a -= Math.PI * 2; while (a < -Math.PI) a += Math.PI * 2; return a; };
+// 리플레이 기록 반올림
+const r1 = (v) => Math.round((Number(v) || 0) * 10) / 10;
+const r2 = (v) => Math.round((Number(v) || 0) * 100) / 100;
+const r3 = (v) => Math.round((Number(v) || 0) * 1000) / 1000;
+const REPLAY_DT = 0.1;          // 약 10Hz 샘플링
+const REPLAY_MAX_FRAMES = 3600; // 10Hz 기준 약 6분
 
 // 솔로 로스터: 나 + AI 9명
 export function makeSoloRoster(profile) {
@@ -64,6 +70,14 @@ export class Game {
     this.finishShown = false; this.finishAt = 0; this.over = false; this.paused = false;
     this.shake = 0; this.camYaw = 0; this.camPos = new THREE.Vector3(); this.camInit = false; this.orbit = 0;
     this.fov = 62;
+    // 🎬 리플레이: 메모리에 주행 기록 저장 (맵/코스 시드 포함)
+    this.replayMode = false; this.replayState = null;
+    this.lastReplay = {
+      mapId: this.map.id, mapSeed: this.map.seed, courseSeed: this.course.seed ?? this.map.seed,
+      diffId: this.diff.id, mode: this.mode, meId: cfg.meId,
+      racers: cfg.racers.map((rr) => ({ id: rr.id, name: rr.name, char: rr.char, board: rr.board, gear: rr.gear, ai: !!rr.ai })),
+      frames: [], duration: 0, _last: -1,
+    };
     this.input.enabled = false; this.input.clear();
     this.active = true;
     this.hud.setup({ total, map: this.map, length: this.course.length, mode: this.mode });
@@ -84,6 +98,7 @@ export class Game {
 
   stop() {
     if (!this.active) return;
+    if (this.replayMode) { this.replayMode = false; this.replayState = null; }
     this.active = false;
     this.offs?.forEach((f) => f()); this.offs = null;
     for (const e of this.entries.values()) e.view.dispose();
@@ -115,6 +130,85 @@ export class Game {
       e.buf.push({ at: now, a: row.slice(1) });
       if (e.buf.length > 8) e.buf.shift();
     }
+  }
+
+  // ------------------------------------------------------------ 🎬 리플레이
+  recordReplay(states) {
+    const rp = this.lastReplay; if (!rp || !this.me?.sim) return;
+    const t = this.me.sim.t;
+    if (rp._last >= 0 && t - rp._last < REPLAY_DT - 1e-6) return;
+    rp._last = t;
+    const racers = [];
+    for (const e of this.entries.values()) {
+      const s = states.get(e.id); if (!s) continue;
+      racers.push({
+        id: e.id, x: r2(s.x), y: r2(s.y), z: r2(-s.p), yaw: r3(s.psi), pitch: r3(s.flip || 0), roll: r3(s.spin || 0),
+        speed: r1(s.v), boost: s.boosting ? 1 : 0, air: s.grounded ? 0 : 1, grab: s.grab ? 1 : 0, crash: s.crash ? 1 : 0,
+      });
+    }
+    rp.frames.push({ t: r2(t), racers });
+    if (rp.frames.length > REPLAY_MAX_FRAMES) rp.frames.shift();
+    rp.duration = rp.frames[rp.frames.length - 1].t;
+  }
+  enterReplay() {
+    const rp = this.lastReplay;
+    if (!rp || !Array.isArray(rp.frames) || rp.frames.length < 2) return false;
+    this.replayMode = true;
+    this.replayState = { t: 0, playing: true, speed: 1, duration: rp.frames[rp.frames.length - 1].t, frames: rp.frames };
+    this.camPosInit = false;
+    this.input.enabled = false; this.input.clear();
+    this.hud.show(false);
+    this.audio.silenceRide?.();
+    return true;
+  }
+  exitReplay() {
+    this.replayMode = false; this.replayState = null;
+    this.camPosInit = false;
+    this.audio.silenceRide?.();
+  }
+  updateReplay(dt) {
+    const rs = this.replayState; if (!rs) return;
+    const passed = rs.playing ? dt * rs.speed : 0;
+    rs.t += passed;
+    if (rs.t >= rs.duration) { rs.t = rs.duration; rs.playing = false; }
+    this.clock += passed;
+    const frames = rs.frames;
+    let i = 0;
+    while (i < frames.length - 2 && frames[i + 1].t <= rs.t) i++;
+    const A = frames[i], B = frames[Math.min(i + 1, frames.length - 1)];
+    const k = A === B ? 0 : Math.max(0, Math.min(1, (rs.t - A.t) / Math.max(1e-4, B.t - A.t)));
+    const am = new Map(A.racers.map((r) => [r.id, r]));
+    const bm = new Map(B.racers.map((r) => [r.id, r]));
+    const L = (a, b) => a + (b - a) * k;
+    const camPos = this.camera.position;
+    const makeState = (a, b) => ({
+      x: L(a.x, b.x), y: L(a.y, b.y), p: -L(a.z, b.z), psi: L(a.yaw, b.yaw), v: L(a.speed, b.speed),
+      spin: L(a.roll, b.roll), flip: L(a.pitch, b.pitch),
+      grab: !!b.grab, grounded: !b.air, crash: !!b.crash, boosting: !!b.boost, finished: false,
+    });
+    let meState = null;
+    for (const e of this.entries.values()) {
+      const a = am.get(e.id) || bm.get(e.id), b = bm.get(e.id) || am.get(e.id);
+      if (!a || !b) { e.view.group.visible = false; e.view.trail.visible = false; e.state = null; continue; }
+      const s = makeState(a, b);
+      e.view.group.visible = true; e.view.trail.visible = true;
+      e.state = s;
+      e.view.update(s, passed, this.course, camPos);
+      if (e.me) meState = s;
+    }
+    if (!meState) {
+      const first = frames[0].racers.find((r) => r.id === this.lastReplay.meId) || frames[0].racers[0];
+      if (first) {
+        const a = am.get(first.id) || first, b = bm.get(first.id) || first;
+        meState = makeState(a, b);
+      }
+    }
+    if (!meState) return;
+    this.updateCamera(dt, meState, true);
+    this.world.update(dt, this.clock, { x: meState.x, y: meState.y, p: meState.p }, this.camera);
+    this.fx.update(dt);
+    const sp = clamp(meState.v / 44, 0, 1);
+    this.audio.setRide(rs.playing ? sp : 0, meState.grounded && !meState.crash, clamp(Math.abs(meState.psi) / 0.9, 0, 1));
   }
 
   // ------------------------------------------------------------ 상태 어댑터
@@ -153,6 +247,7 @@ export class Game {
   // ------------------------------------------------------------ 메인 갱신
   update(dt) {
     if (!this.active) return;
+    if (this.replayMode) { this.updateReplay(dt); return; }
     dt = Math.min(dt, 0.05);
     const now = performance.now();
     if (!this.paused) this.clock += dt;
@@ -187,6 +282,8 @@ export class Game {
       e.view.update(s, this.paused ? 0 : dt, this.course, camPos);
       if (!this.paused) this.emitFx(e, s, dt);
     }
+    // 🎬 리플레이 기록 (약 10Hz, 달리는 동안)
+    if (!this.paused && (this.phase === 'run' || this.phase === 'done')) this.recordReplay(states);
 
     const ms = this.me.state || this.simState(this.me);
     this.updateCamera(dt, ms);
@@ -357,7 +454,7 @@ export class Game {
   }
 
   // ------------------------------------------------------------ 카메라
-  updateCamera(dt, s) {
+  updateCamera(dt, s, replay = false) {
     const cam = this.camera, course = this.course;
     const sp = clamp(s.v / 44, 0, 1);
     const target = new THREE.Vector3(s.x, s.y + 1.1, -s.p);
@@ -370,7 +467,9 @@ export class Game {
     let yaw = this.camYaw, dist = 8.2 + sp * 2.6, height = 3.3 + sp * 0.8, look = 8;
     let fovT = 60 + sp * 18 + (s.boosting ? 7 : 0);
 
-    if (this.phase === 'intro') {
+    if (replay) {
+      // 리플레이: 일반 추격 카메라
+    } else if (this.phase === 'intro') {
       const k = clamp(this.introT / this.introDur, 0, 1);
       const ease = 1 - Math.pow(1 - k, 3);
       yaw = this.camYaw + (1 - ease) * 2.7;

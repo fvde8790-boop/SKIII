@@ -60,6 +60,9 @@ export class Account {
   // 보상 코드(쿠폰)
   async redeem(code) { const j = await this.api('/redeem', { code }); this.set(j.user); return j; }
 
+  // ⚡ 데일리 미션 · 🏅 업적 보상 수령
+  async claimMission(kind, id) { const j = await this.api('/missions/claim', { kind, id }); this.set(j.user); return j; }
+
   // 글로벌 리더보드 (공개)
   async leaderboard(mapId) { return this.api('/leaderboard?map=' + encodeURIComponent(mapId)); }
 

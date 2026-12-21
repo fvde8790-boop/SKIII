@@ -43,7 +43,20 @@
     <section class="screen" id="s-shop"></section>
     <section class="screen" id="s-leaderboard"></section>
     <section class="screen" id="s-admin"></section>
+    <section class="screen" id="s-missions"></section>
   </main>
+
+  <!-- 🎬 리플레이 컨트롤 바 -->
+  <div id="replay-ui" class="hidden">
+    <div class="rp-top"><span class="rp-tag">🎬 리플레이</span><span id="rp-map"></span></div>
+    <div class="rp-bar glass">
+      <button id="rp-play" class="icon-btn" aria-label="재생/일시정지" title="재생/일시정지 (Space)">❚❚</button>
+      <input type="range" id="rp-seek" min="0" max="1000" value="0" step="1" aria-label="리플레이 진행 시간">
+      <span id="rp-time">0:00.00 / 0:00.00</span>
+      <button id="rp-speed" class="btn tiny" aria-label="배속" title="배속">1x</button>
+      <button id="rp-exit" class="btn tiny hot" title="결과로 돌아가기 (Esc)">결과로 돌아가기</button>
+    </div>
+  </div>
 
   <!-- HUD -->
   <div id="hud" class="hidden">

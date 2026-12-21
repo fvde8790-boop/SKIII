@@ -121,6 +121,12 @@ class App {
     this.ui.toast(`🎁 ${Number(j.rewardCoins).toLocaleString()} 🪙 받았어요!`);
     return j;
   }
+  // ⚡ 미션 · 업적 보상 수령
+  async claimMission(kind, id) {
+    const j = await this.account.claimMission(kind, id);
+    this.audio.ready?.();
+    return j;
+  }
   async buySkin(kind, id) {
     try {
       await this.account.buy(kind, id);
@@ -197,6 +203,19 @@ class App {
     $('#h-fs').addEventListener('click', () => this.toggleFullscreen());
     $('#h-pause').addEventListener('click', () => this.togglePause());
     document.addEventListener('visibilitychange', () => { if (document.hidden && this.game.active && this.game.mode === 'solo' && !this.game.paused && this.game.phase !== 'over') this.togglePause(true); });
+    // 🎬 리플레이 컨트롤 바
+    $('#rp-play')?.addEventListener('click', () => this.toggleReplayPause());
+    $('#rp-speed')?.addEventListener('click', () => this.toggleReplaySpeed());
+    const seek = $('#rp-seek');
+    seek?.addEventListener('input', () => this.seekReplay(Number(seek.value) / 1000));
+    seek?.addEventListener('pointerdown', () => { this.ui.rpSeeking = true; });
+    addEventListener('pointerup', () => { this.ui.rpSeeking = false; });
+    $('#rp-exit')?.addEventListener('click', () => this.exitReplay());
+    addEventListener('keydown', (e) => {
+      if (!this.game.replayMode) return;
+      if (e.code === 'Space') { e.preventDefault(); this.toggleReplayPause(); }
+      else if (e.code === 'Escape') this.exitReplay();
+    });
     if (coarse) addEventListener('contextmenu', (e) => e.preventDefault());
   }
 
@@ -278,6 +297,7 @@ class App {
     ld.className = 'overlay'; ld.style.zIndex = 80; ld.innerHTML = '<div class="loader"><div class="logo-sm">SKIII</div><div class="ld-bar"><i></i></div><p>코스 준비 중…</p></div>';
     document.body.appendChild(ld);
     await new Promise((r) => setTimeout(r, 60));
+    if (this.game.replayMode) { this.game.exitReplay(); this.ui.hideReplayBar(); }
     this.ui.hideAll();
     this.disposeShowroom();
     this.camera.clearViewOffset(); this.shiftX = 0;
@@ -290,6 +310,7 @@ class App {
     ld.remove();
   }
   stopGame() {
+    if (this.game.replayMode) { this.game.exitReplay(); this.ui.hideReplayBar(); }
     if (this.game.active) this.game.stop();
     $('#touch').classList.add('hidden');
     $('#pause').classList.add('hidden');
@@ -354,7 +375,7 @@ class App {
     n.on('room', (m) => {
       const prev = this.room;
       this.room = m;
-      if (!prev) { this.audio.join(); }
+      if (!prev) { this.audio.join(); this.ui.chatDraft = ''; }
       else if (m.players.length > prev.players.length) this.audio.join();
       if (this.ui.current === 'online' || this.ui.current === 'lobby') {
         if (m.state === 'lobby' || !this.game.active) {
@@ -368,6 +389,8 @@ class App {
       if (prev && prev.players.find((p) => p.id === m.you)?.ready === false && m.players.find((p) => p.id === m.you)?.ready) this.audio.ready();
     });
     n.on('err', (m) => { this.ui.toast(m.msg, true); this.onlineStatus = m.msg; this.ui.setOnlineStatus(m.msg); });
+    n.on('chat', (m) => this.ui.appendChat(m));
+    n.on('react', (m) => this.ui.floatEmoji(m.emoji, m.name));
     n.on('start', (m) => this.onlineStart(m));
     n.on('results', (m) => {
       if (!this.game.active) return;
@@ -418,6 +441,16 @@ class App {
   }
   startRoom() { this.net.send({ t: 'start' }); }
   roomSettings(s) { this.net.send({ t: 'settings', ...s }); }
+  // 💬 채팅 · 이모지 · 🗳️ 다음 맵 투표
+  sendChat(text) {
+    const t = String(text ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, 100);
+    if (!t) return false;
+    this.net.send({ t: 'chat', text: t });
+    return true;
+  }
+  sendReact(emoji) { this.net.send({ t: 'react', emoji }); }
+  voteMap(mapId) { this.net.send({ t: 'vote', mapId }); }
+  applyVote() { this.net.send({ t: 'applyVote' }); }
   leaveRoom() {
     this.net.send({ t: 'leave' }); this.room = null;
     this.net.close();
@@ -441,13 +474,37 @@ class App {
     this.ui.show('lobby'); this.applyViewShift();
   }
 
+  // ------------------------------------------------------------ 🎬 리플레이
+  startReplay() {
+    const g = this.game, rp = g.lastReplay;
+    if (!rp || !Array.isArray(rp.frames) || rp.frames.length < 2) return this.ui.toast('저장된 리플레이가 없어요', true);
+    if (!g.active || !g.world) return this.ui.toast('리플레이를 재생할 수 없어요', true);
+    this.ui.hideAll();
+    if (!g.enterReplay()) return this.ui.show('results');
+    this.ui.showReplayBar(rp);
+  }
+  toggleReplayPause() {
+    const rs = this.game.replayState; if (!rs) return;
+    if (!rs.playing && rs.t >= rs.duration - 0.01) rs.t = 0;      // 끝에서 다시 누르면 처음부터
+    rs.playing = !rs.playing;
+  }
+  toggleReplaySpeed() { const rs = this.game.replayState; if (rs) rs.speed = rs.speed === 1 ? 2 : 1; }
+  seekReplay(frac) { const rs = this.game.replayState; if (rs) rs.t = Math.max(0, Math.min(1, frac)) * rs.duration; }
+  exitReplay() {
+    if (!this.game.replayMode) return;
+    this.game.exitReplay();
+    this.ui.hideReplayBar();
+    this.ui.show('results');
+    this.applyViewShift();
+  }
+
   // ------------------------------------------------------------ 루프
   loop() {
     requestAnimationFrame(() => this.loop());
     const raw = this.clock.getDelta();
     this.perf.tick(raw);
     const dt = Math.min(raw, 0.1);
-    if (this.game.active) this.game.update(dt);
+    if (this.game.active) { this.game.update(dt); if (this.game.replayMode) this.ui.updateReplayBar(this.game.replayState); }
     else this.updateShowroom(dt);
     this.renderer.render(this.scene, this.camera);
   }

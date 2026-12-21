@@ -294,6 +294,114 @@ try {
   r = await api('/admin/coupons/delete', { code: 'UNLIMITED' }, adminTok);
   ok(r.status === 404, '없는 코드 삭제 404');
 
+  // 로그인 시도 제한 전에 ⚡ 데일리 미션 · 업적 테스트
+  console.log('\n[⚡ 데일리 미션 · 업적]');
+  const { kstDay, dailyForDay, ACHIEVEMENTS, freshDaily } = await import('../shared/missions.js');
+  const today = kstDay();
+  r = await api('/register', { username: '미션맨', password: 'mission1' });
+  ok(r.status === 200 && r.user.missions && r.user.missions.daily.missions.length === 3, '신규 계정: 오늘의 데일리 미션 3개');
+  const mTok = r.token;
+  ok(r.user.missions.daily.day === today && r.user.missions.achievements.length === ACHIEVEMENTS.length && r.user.missions.claimableCount === 0, '미션 응답 구조(날짜/업적 목록/수령 가능 0)');
+  const todayIds = dailyForDay(today).map((m) => m.id);
+  ok(r.user.missions.daily.missions.map((m) => m.id).join() === todayIds.join() && new Set(todayIds).size === 3, '날짜 시드로 오늘의 미션 3개 선정 (중복 없음)');
+  r = await api('/missions/claim', { kind: 'daily', id: todayIds[0] }, mTok);
+  ok(r.status === 400, '미완료 데일리 미션 수령 400');
+  r = await api('/missions/claim', { kind: 'achievement', id: 'first_win' }, mTok);
+  ok(r.status === 400, '미달성 업적 수령 400');
+  r = await api('/missions/claim', { kind: 'daily', id: 'nope' }, mTok);
+  ok(r.status === 400, '없는 미션 id 400');
+  r = await api('/missions/claim', { kind: 'weird', id: 'x' }, mTok);
+  ok(r.status === 400, '잘못된 kind 400');
+  r = await api('/missions/claim', { kind: 'daily', id: todayIds[0] });
+  ok(r.status === 401, '로그인 없으면 수령 401');
+
+  // 온라인 레이스 3회 완주 (1인 방, AI 채우기 끔) → 모든 데일리 미션 조건 충족
+  const M = client(); await M.open;
+  M.send({ t: 'auth', token: mTok });
+  await M.wait((m) => m.t === 'authed');
+  M.send({ t: 'create', name: '미션맨', map: 'alps' });
+  const rm = await M.wait((m) => m.t === 'room');
+  M.send({ t: 'settings', fill: false });
+  await M.wait((m) => m.t === 'room' && m.settings.fill === false);
+  const finM = (t, sc) => [0, 0, LEN, 0, 30, 0, 0, 0, 1, 0, 0, 1, t, sc, 0.5, 2];
+  let raceRes = null;
+  for (let i = 0; i < 3; i++) {
+    M.send({ t: 'ready', v: true });
+    const goM = await M.wait((m) => m.t === 'go', 8000);
+    if (!goM) { ok(false, `미션 레이스 ${i + 1} 출발 실패`); break; }
+    M.send({ t: 's', a: finM(70, 1234) });
+    raceRes = await M.wait((m) => m.t === 'results', 12000);
+    await M.wait((m) => m.t === 'room' && m.state === 'lobby', 3000);
+    if (!raceRes) break;
+  }
+  ok(!!raceRes && raceRes.rewards[rm.you]?.reward > 0, '미션용 온라인 레이스 3회 완주 + 보상');
+  r = await api('/me', null, mTok);
+  const mv = r.user.missions;
+  ok(mv.daily.missions.every((m) => m.done && m.claimable && !m.claimed), '3회 완주 후 오늘의 데일리 미션 3개 모두 달성');
+  ok(mv.claimableCount === 4, `수령 가능 배지 수 = 데일리 3 + 첫 우승 (${mv.claimableCount})`);
+  ok(mv.achievements.find((a) => a.id === 'first_win')?.claimable === true && mv.achievements.find((a) => a.id === 'win5')?.done === false, '업적: 첫 우승 달성(3회 우승), 5회 우승 미달성');
+
+  let coinsM = r.user.coins;
+  for (const dm of mv.daily.missions) {
+    r = await api('/missions/claim', { kind: 'daily', id: dm.id }, mTok);
+    ok(r.status === 200 && r.rewardCoins === dm.reward && r.user.coins === coinsM + dm.reward, `데일리 미션 수령: ${dm.title} (+${dm.reward})`);
+    coinsM = r.user.coins;
+  }
+  ok(r.user.missions.daily.missions.every((m) => m.claimed && !m.claimable), '데일리 미션 수령 후 완료 표시');
+  r = await api('/missions/claim', { kind: 'daily', id: mv.daily.missions[0].id }, mTok);
+  ok(r.status === 409, '데일리 미션 중복 수령 409');
+  coinsBefore = (await api('/me', null, mTok)).user.coins;
+  r = await api('/missions/claim', { kind: 'achievement', id: 'first_win' }, mTok);
+  ok(r.status === 200 && r.rewardCoins === 500 && r.user.coins === coinsBefore + 500, '업적 첫 우승 수령 (+500)');
+  r = await api('/missions/claim', { kind: 'achievement', id: 'first_win' }, mTok);
+  ok(r.status === 409, '업적 중복 수령 409');
+  r = await api('/missions/claim', { kind: 'achievement', id: 'win5' }, mTok);
+  ok(r.status === 400, '미달성 업적(5회 우승) 400');
+  const afterM = (await api('/me', null, mTok)).user;
+  ok(afterM.missions.achievements.find((a) => a.id === 'first_win').claimed && afterM.missions.achievements.find((a) => a.id === 'first_win').claimable === false && afterM.missions.claimableCount === 0, '업적 수령 상태 저장 + 배지 0');
+  M.ws.close();
+
+  console.log('\n[미션 날짜 변경 리셋 · 업적 조건 (단위)]');
+  {
+    const { createAuth } = await import('../auth.js');
+    const { claimReward } = await import('../shared/missions.js');
+    const unit = {
+      username: 'unit', coins: 0, owned: { chars: [], boards: [] },
+      equipped: { char: 'rookie', board: 'classic', gear: 'board' }, settings: {}, keys: {},
+      stats: { races: 0, finishes: 0, wins: 0, podiums: 0, totalScore: 0, bestTimes: {}, bestScores: {} },
+      daily: freshDaily(today), achievementsClaimed: [],
+    };
+    const mem = new Map([['unit', unit]]);
+    const fakeStore = { get: (k) => mem.get(k), has: (k) => mem.has(k), put: (k, v) => mem.set(k, v), values: () => [...mem.values()], del: (k) => mem.delete(k) };
+    const a3 = createAuth({ store: fakeStore, secret: 'x' });
+    ok(a3.publicUser(unit).missions.daily.day === today, 'publicUser에 missions 포함');
+    // 어제 날짜 데이터가 남아있으면 오늘 기준으로 초기화해서 보여준다
+    unit.daily = { day: '2000-01-01', races: 9, podiums: 9, wins: 9, bestScore: 9999, onlineRaces: 9, claimed: ['finish1', 'podium1'] };
+    const viewOld = a3.publicUser(unit).missions;
+    ok(viewOld.daily.day === today && viewOld.daily.missions.every((m) => m.progress === 0 && !m.claimed && !m.claimable), '날짜가 바뀌면 데일리 진행도/수령 기록 초기화 표시');
+    // grantRace가 오늘 날짜로 자동 리셋 + 갱신
+    a3.grantRace('unit', { place: 1, total: 10, score: 500, finished: true, time: 60, mapId: 'alps', diffId: 'normal', online: false });
+    const d = mem.get('unit').daily;
+    ok(d.day === today && d.races === 1 && d.wins === 1 && d.podiums === 1 && d.bestScore === 500 && d.onlineRaces === 0 && d.claimed.length === 0, 'grantRace가 어제 daily를 오늘 날짜로 리셋하고 새 기록 반영');
+    a3.grantRace('unit', { place: 4, total: 10, score: 200, finished: true, time: 60, mapId: 'alps', diffId: 'normal', online: true });
+    ok(d.races === 2 && d.podiums === 1 && d.wins === 1 && d.bestScore === 500 && d.onlineRaces === 1 && d.claimed.length === 0, '데일리 통계 누적(최고점 유지/온라인/시상대) + 수령 기록은 날짜 유지 중 보존');
+    a3.grantRace('unit', { place: 1, total: 10, score: 0, finished: false, time: null, mapId: 'alps', diffId: 'normal', online: true });
+    ok(d.races === 2 && d.onlineRaces === 1 && mem.get('unit').stats.races === 3, 'DNF는 완주 미션 진행도에 포함되지 않음');
+    // 업적 조건
+    const u = mem.get('unit');
+    u.stats = { races: 12, finishes: 10, wins: 5, podiums: 5, totalScore: 5000, bestTimes: { alps: 60, sakura: 60, aurora: 60, canyon: 60, storm: 60 }, bestScores: {} };
+    u.owned = { chars: ['fox', 'bunny'], boards: ['flame'] };
+    const av = a3.publicUser(u).missions;
+    ok(av.achievements.every((m) => m.done && m.claimable), '모든 업적 조건 충족 (첫우승/5승/완주10/점수5000/맵5/스킨3)');
+    ok(av.achievements.find((m) => m.id === 'maps5').progress === 5 && av.achievements.find((m) => m.id === 'skins3').progress === 3 && av.achievements.filter((m) => m.claimable).length === 6, '업적 진행도/수령 가능 수 표시');
+    let cr = claimReward(u, 'achievement', 'win5', today);
+    ok(cr.ok && cr.rewardCoins === 1200, '업적 보상 금액: 5회 우승 1,200');
+    cr = claimReward(u, 'achievement', 'win5', today);
+    ok(!cr.ok && cr.status === 409, '업적 중복 수령 409');
+    u.stats.wins = 0; u.stats.finishes = 2; u.stats.totalScore = 4999; u.stats.bestTimes = { alps: 60 }; u.owned = { chars: ['fox'], boards: [] };
+    ok(claimReward(u, 'achievement', 'finish10', today).status === 400 && claimReward(u, 'achievement', 'maps5', today).status === 400 && claimReward(u, 'achievement', 'skins3', today).status === 400 && claimReward(u, 'achievement', 'score5000', today).status === 400, '미달성 업적 4종은 모두 400');
+  }
+
   console.log('\n[로그인 시도 제한]');
   let last;
   for (let i = 0; i < 9; i++) last = await api('/login', { username: 'minsu', password: 'bad-pass' + i });

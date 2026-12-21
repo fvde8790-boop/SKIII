@@ -7,6 +7,7 @@ import { skinById, isFree, CHAR_IDS, BOARD_IDS, GEAR_IDS, FREE_CHARS, FREE_BOARD
 import { sanitizeKeys } from './shared/keys.js';
 import { sanitizeTouch } from './shared/touch.js';
 import { computeReward, minPlausibleTime, MAX_SCORE } from './shared/rewards.js';
+import { kstDay, freshDaily, recordDaily, missionsView, claimReward } from './shared/missions.js';
 
 const scrypt = promisify(crypto.scrypt);
 const DIFF_IDS = DIFFICULTIES.map((d) => d.id);
@@ -50,6 +51,7 @@ export function createAuth({ store, secret }) {
       username: a.username, coins: a.coins, admin: isAdmin(a),
       owned: { chars: [...new Set([...FREE_CHARS, ...a.owned.chars])], boards: [...new Set([...FREE_BOARDS, ...a.owned.boards])] },
       equipped: a.equipped, settings: a.settings, keys: a.keys, touch: sanitizeTouch(a.touch), stats: a.stats,
+      missions: missionsView(a),
     };
   }
   const save = (a) => store.put(key(a.username), a);
@@ -90,8 +92,10 @@ export function createAuth({ store, secret }) {
     const st = a.stats;
     if (!st.bestTimes || typeof st.bestTimes !== 'object') st.bestTimes = {};      // 옛 계정 안전 초기화
     if (!st.bestScores || typeof st.bestScores !== 'object') st.bestScores = {};
+    if (typeof st.finishes !== 'number') st.finishes = st.races || 0;      // 옛 계정 안전 초기화
     st.races++;
     if (r.finished) {
+      st.finishes++;
       if (r.place === 1) st.wins++;
       if (r.place <= 3) st.podiums++;
       const sc = Math.max(0, r.score | 0);
@@ -99,6 +103,7 @@ export function createAuth({ store, secret }) {
       if (r.time > 0 && (!st.bestTimes[r.mapId] || r.time < st.bestTimes[r.mapId])) st.bestTimes[r.mapId] = Math.round(r.time * 100) / 100;
       if (sc > 0 && (!st.bestScores[r.mapId] || sc > st.bestScores[r.mapId])) st.bestScores[r.mapId] = sc;
     }
+    recordDaily(a, r);                       // 오늘 날짜(KST)로 자동 리셋 + 데일리 미션 진행도 갱신
     save(a);
     return { reward, coins: a.coins };
   }
@@ -170,7 +175,8 @@ export function createAuth({ store, secret }) {
         owned: { chars: [], boards: [] },
         equipped: { char: FREE_CHARS[0], board: FREE_BOARDS[0], gear: 'board' },
         settings: {}, keys: sanitizeKeys(null),
-        stats: { races: 0, wins: 0, podiums: 0, totalScore: 0, bestTimes: {}, bestScores: {} },
+        stats: { races: 0, finishes: 0, wins: 0, podiums: 0, totalScore: 0, bestTimes: {}, bestScores: {} },
+        daily: freshDaily(kstDay()), achievementsClaimed: [],
       };
       save(a);
       res.json({ token: makeToken(k), user: publicUser(a) });
@@ -246,6 +252,17 @@ export function createAuth({ store, secret }) {
     a.lastReward = now;
     const r = grantRace(key(a.username), { place, total: 10, score: Math.floor(score), finished: true, time, mapId: map, diffId: diff, online: false });
     res.json({ reward: r.reward, user: publicUser(a) });
+  });
+
+  // ⚡ 데일리 미션 & 🏅 업적 보상 수령
+  router.post('/missions/claim', authed, (req, res) => {
+    const a = req.acct;
+    const { kind, id } = req.body || {};
+    const result = claimReward(a, kind, id);
+    if (!result.ok) return res.status(result.status).json({ error: result.error });
+    a.coins += result.rewardCoins;
+    save(a);
+    res.json({ rewardCoins: result.rewardCoins, kind, id, user: publicUser(a) });
   });
 
   // ---------------------------------------------------------- 글로벌 리더보드 (공개)

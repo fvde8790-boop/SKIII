@@ -23,6 +23,10 @@ const AFTER_FINISH_MS = Number(process.env.SKIII_AFTER_FINISH_MS || 8000);
 const FIRST_FINISH_LIMIT_MS = 60000;
 const RACE_CAP_MS = 6 * 60 * 1000;
 const DIFF_IDS = DIFFICULTIES.map((d) => d.id);
+const CHAT_EMOJIS = ['🔥', '😂', '👏', '😭', '❄️'];
+const CHAT_MAX = 100;
+const CHAT_HISTORY = 30;
+const CHAT_MIN_GAP_MS = 1000;        // 채팅/이모지 1초당 도배 방지
 
 // ---------------------------------------------------------------- 저장소/계정
 const store = await createStore({ databaseUrl: process.env.DATABASE_URL, dataDir: process.env.DATA_DIR || path.join(__dirname, 'data') });
@@ -87,6 +91,8 @@ class Room {
     this.race = null;
     this.nextId = 1;
     this.timers = [];
+    this.votes = new Map();       // pid -> mapId (다음 맵 투표)
+    this.chat = [];               // 최근 채팅 기록 (최대 30개)
   }
 
   broadcast(obj) {
@@ -94,9 +100,25 @@ class Room {
     for (const p of this.players.values()) if (p.ws.readyState === 1) p.ws.send(s);
   }
 
+  voteCounts() {
+    const counts = {};
+    for (const mapId of this.votes.values()) counts[mapId] = (counts[mapId] || 0) + 1;
+    return counts;
+  }
+  voteTop() {
+    const counts = this.voteCounts();
+    let top = null, best = 0;
+    for (const id of MAP_IDS) {
+      const n = counts[id] || 0;
+      if (n > best) { best = n; top = id; }
+    }
+    return top;
+  }
+
   info() {
     return {
       t: 'room', code: this.code, hostId: this.hostId, state: this.state, settings: this.settings,
+      votes: this.voteCounts(), voteTop: this.voteTop(), chat: this.chat,
       players: [...this.players.values()].map((p) => ({
         id: p.id, name: p.name, char: p.char, board: p.board, gear: p.gear, ready: p.ready, host: p.id === this.hostId,
       })),
@@ -104,7 +126,12 @@ class Room {
   }
   pushInfo() {
     const base = this.info();
-    for (const p of this.players.values()) send(p.ws, { ...base, you: p.id });
+    for (const p of this.players.values()) send(p.ws, { ...base, you: p.id, myVote: this.votes.get(p.id) || null });
+  }
+
+  addChat(entry) {
+    this.chat.push(entry);
+    if (this.chat.length > CHAT_HISTORY) this.chat.splice(0, this.chat.length - CHAT_HISTORY);
   }
 
   add(ws, prof) {
@@ -120,6 +147,7 @@ class Room {
     const p = this.players.get(id);
     if (!p) return;
     this.players.delete(id);
+    this.votes.delete(id);
     if (this.race) this.race.racers.delete(id);
     if (this.players.size === 0) { this.destroy(); return; }
     if (this.hostId === id) this.hostId = this.players.keys().next().value;
@@ -141,6 +169,7 @@ class Room {
 
   start() {
     if (this.state !== 'lobby') return;
+    this.votes.clear();
     const humans = [...this.players.values()].slice(0, MAX_RACERS);
     const total = this.settings.fill ? MAX_RACERS : humans.length;
     const slots = shuffle([...Array(total).keys()]);
@@ -342,6 +371,45 @@ wss.on('connection', (ws) => {
         room.pushInfo();
         break;
       }
+      case 'chat': {
+        if (!me) return;
+        if (now - (ws.lastChat || 0) < CHAT_MIN_GAP_MS) return;         // 1초당 도배 방지
+        const text = String(m.text ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, CHAT_MAX);
+        if (!text) return;
+        ws.lastChat = now;
+        const entry = { id: me.id, name: me.name, text, ts: now };
+        room.addChat(entry);
+        room.broadcast({ t: 'chat', ...entry });
+        break;
+      }
+      case 'react': {
+        if (!me) return;
+        if (now - (ws.lastReact || 0) < CHAT_MIN_GAP_MS) return;
+        const emoji = String(m.emoji ?? '');
+        if (!CHAT_EMOJIS.includes(emoji)) return;
+        ws.lastReact = now;
+        room.broadcast({ t: 'react', id: me.id, name: me.name, emoji, ts: now });
+        break;
+      }
+      case 'vote': {
+        if (!me || room.state !== 'lobby') return;
+        const mapId = String(m.mapId ?? '');
+        if (!MAP_IDS.includes(mapId)) return;
+        if (room.votes.get(me.id) === mapId) room.votes.delete(me.id);     // 같은 맵을 한 번 더 누르면 투표 취소
+        else room.votes.set(me.id, mapId);
+        room.pushInfo();
+        break;
+      }
+      case 'applyVote': {
+        if (!me || room.hostId !== me.id || room.state !== 'lobby') return;
+        const top = room.voteTop();
+        if (!top) return;
+        room.settings.map = top;
+        room.votes.clear();
+        for (const p of room.players.values()) p.ready = false;
+        room.pushInfo();
+        break;
+      }
       case 'ready': {
         if (!me || room.state !== 'lobby') return;
         me.ready = !!m.v;
@@ -351,7 +419,10 @@ wss.on('connection', (ws) => {
       }
       case 'settings': {
         if (!me || room.hostId !== me.id || room.state !== 'lobby') return;
-        if (m.map !== undefined) room.settings.map = pickId(m.map, MAP_IDS);
+        if (m.map !== undefined) {
+          const nm = pickId(m.map, MAP_IDS);
+          if (nm !== room.settings.map) { room.settings.map = nm; room.votes.clear(); }
+        }
         if (m.diff !== undefined) room.settings.diff = pickId(m.diff, DIFF_IDS);
         if (m.fill !== undefined) room.settings.fill = !!m.fill;
         for (const p of room.players.values()) p.ready = false;

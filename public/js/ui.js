@@ -10,6 +10,7 @@ const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&
 export const fmtTime = (t) => { if (t == null) return '—'; const m = Math.floor(t / 60), s = t - m * 60; return `${m}:${s.toFixed(2).padStart(5, '0')}`; };
 const stars = (n) => '★'.repeat(n) + '☆'.repeat(5 - n);
 const fmtDate = (ts) => { if (!ts) return '—'; const d = new Date(ts); return `${d.getFullYear()}.${String(d.getMonth() + 1).padStart(2, '0')}.${String(d.getDate()).padStart(2, '0')}`; };
+const CHAT_EMOJIS = ['🔥', '😂', '👏', '😭', '❄️'];
 
 function mapPreview(m) {
   const s = m.theme.sky;
@@ -21,8 +22,10 @@ export class UI {
   constructor(app) {
     this.app = app;
     this.el = {};
-    for (const n of ['title', 'solo', 'custom', 'online', 'lobby', 'results', 'settings', 'auth', 'account', 'shop', 'leaderboard', 'admin']) this.el[n] = $('#s-' + n);
+    for (const n of ['title', 'solo', 'custom', 'online', 'lobby', 'results', 'settings', 'auth', 'account', 'shop', 'leaderboard', 'admin', 'missions']) this.el[n] = $('#s-' + n);
     this.current = null;
+    this.chatDraft = '';
+    this.rpSeeking = false;
     this.lb = { map: null, mode: 'times', data: null, loading: false, error: '' };
     this.adminData = { accounts: null, coupons: null, loading: false, error: '' };
     // 버튼 클릭음
@@ -68,9 +71,20 @@ export class UI {
       case 'join': { const code = ($('#code-in')?.value || '').trim(); if (code.length < 4) return this.toast('방 코드 4글자를 입력해 주세요', true); app.joinRoom(code); break; }
       case 'ready': app.toggleReady(); break;
       case 'room-start': app.startRoom(); break;
-      case 'room-map': app.roomSettings({ map: d.id }); break;
+      case 'room-map': {
+        const room = app.room;
+        if (!room || room.state !== 'lobby') break;
+        if (room.hostId === room.you) app.roomSettings({ map: d.id });
+        else app.voteMap(d.id);                  // 참가자는 맵 카드를 눌러 다음 맵 투표
+        break;
+      }
       case 'room-diff': app.roomSettings({ diff: d.id }); break;
       case 'room-fill': app.roomSettings({ fill: !app.room.settings.fill }); break;
+      case 'room-apply-vote': app.applyVote(); break;
+      case 'chat-send': this.sendChat(); break;
+      case 'react': app.sendReact(d.emoji); break;
+      case 'replay': app.startReplay(); break;
+      case 'mission-claim': this.claimMission(d.kind, d.id); break;
       case 'leave': app.leaveRoom(); break;
       case 'copy': app.copyLink(); break;
       case 'again': app.resultsAgain(); break;
@@ -139,6 +153,12 @@ export class UI {
   fsBtn() { return `<button class="icon-btn" data-act="fs" aria-label="전체 화면" title="전체 화면">⛶</button>`; }
 
   // ------------------------------------------------------------ 타이틀
+  missionBtn(withSmall = true) {
+    const u = this.app.account.user;
+    const cc = u?.missions?.claimableCount || 0;
+    const badge = cc ? `<span class="m-badge" aria-label="받을 보상 ${cc}개">${cc}</span>` : '';
+    return `<button class="btn" data-act="go" data-to="missions"><span class="ico">⚡</span><span>미션 · 업적${badge}${withSmall ? '<small>데일리 미션 · 업적 보상</small>' : ''}</span></button>`;
+  }
   render_title() {
     const e = this.el.title;
     const u = this.app.account.user;
@@ -150,6 +170,7 @@ export class UI {
           <button class="btn primary big" data-act="go" data-to="solo"><span class="ico">⛷️</span><span>혼자 달리기<small>AI 9명과 레이스</small></span></button>
           <button class="btn" data-act="online-open"><span class="ico">🌐</span><span>온라인 레이스<small>방 만들기 · 대기실 · 준비</small></span></button>
           <button class="btn" data-act="lb-open"><span class="ico">🏆</span><span>글로벌 순위표<small>13개 코스 최단 시간 · 최고 점수</small></span></button>
+          ${this.missionBtn(true)}
           <button class="btn" data-act="go" data-to="custom"><span class="ico">🎨</span><span>라이더 꾸미기<small>캐릭터 · 보드 스킨</small></span></button>
           <button class="btn" data-act="go" data-to="shop"><span class="ico">🛒</span><span>스킨 상점<small>코인으로 스킨 구매</small></span></button>
           ${u?.admin ? '<button class="btn admin-btn" data-act="admin-open"><span class="ico">👑</span><span>관리자 패널<small>계정 관리 · 보상 코드 발급</small></span></button>' : ''}
@@ -161,12 +182,17 @@ export class UI {
   }
 
   // ------------------------------------------------------------ 솔로
-  mapCards(selId, act, ro = false) {
-    return MAPS.map((m) => `
-      <button class="map-card ${m.id === selId ? 'sel' : ''} ${ro ? 'ro' : ''}" data-act="${act}" data-id="${m.id}">
+  mapCards(selId, act, ro = false, votes = null, myVote = null) {
+    return MAPS.map((m) => {
+      const n = votes ? (votes[m.id] || 0) : 0;
+      const voted = !!myVote && myVote === m.id;
+      return `
+      <button class="map-card ${m.id === selId ? 'sel' : ''} ${ro ? 'ro' : ''} ${n ? 'has-vote' : ''} ${voted ? 'voted' : ''}" data-act="${act}" data-id="${m.id}">
         <div class="map-prev" style="${mapPreview(m)}"></div>
         <div class="map-info"><b>${m.name}</b><span class="en">${m.en}</span><span class="stars">${stars(m.stars)}</span><p>${m.desc}</p></div>
-      </button>`).join('');
+        ${votes ? `<span class="vote-badge ${n ? 'on' : ''}" title="다음 맵 투표">🗳️ ${n}</span>` : ''}
+      </button>`;
+    }).join('');
   }
   diffSeg(selId, act, ro = false) {
     return `<div class="seg ${ro ? 'ro' : ''}">${DIFFICULTIES.map((d) => `<button class="${d.id === selId ? 'sel' : ''}" data-act="${act}" data-id="${d.id}">${d.name}</button>`).join('')}</div>`;
@@ -227,6 +253,56 @@ export class UI {
   setOnlineStatus(t) { const s = $('#online-status'); if (s) s.textContent = t || ''; }
 
   // ------------------------------------------------------------ 대기실
+  chatHtml(history) {
+    const hist = (history || []).slice(-30);
+    return `
+      <div class="chat-box">
+        <div class="chat-log" id="chat-log">${hist.map((m) => `<div class="chat-line"><b>${esc(m.name)}</b> ${esc(m.text)}</div>`).join('') || '<div class="chat-empty">아직 채팅이 없어요. 첫 인사를 건네 보세요! 👋</div>'}</div>
+        <div class="chat-input-row">
+          <input class="txt chat-in" id="chat-in" maxlength="100" placeholder="채팅 메시지… (Enter)" autocomplete="off">
+          <button class="btn tiny go" data-act="chat-send">전송</button>
+        </div>
+        <div class="emoji-row">${CHAT_EMOJIS.map((e) => `<button class="emoji-b" data-act="react" data-emoji="${e}" aria-label="이모지 ${e}">${e}</button>`).join('')}</div>
+      </div>`;
+  }
+  wireChat(root) {
+    const inp = $('#chat-in', root);
+    if (!inp) return;
+    inp.value = this.chatDraft || '';
+    inp.addEventListener('input', () => { this.chatDraft = inp.value; });
+    inp.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); this.sendChat(); } });
+    const log = $('#chat-log', root);
+    if (log) log.scrollTop = log.scrollHeight;
+  }
+  sendChat() {
+    const scope = (this.current && this.el[this.current]) || document;
+    const inp = $('#chat-in', scope);
+    const text = (inp?.value || this.chatDraft || '').trim();
+    if (!text) return;
+    if (this.app.sendChat(text)) { this.chatDraft = ''; if (inp) inp.value = ''; }
+  }
+  appendChat(m) {
+    const scope = (this.current && this.el[this.current]) || document;
+    const log = $('#chat-log', scope);
+    if (!log) return;
+    const empty = log.querySelector('.chat-empty'); if (empty) empty.remove();
+    const d = document.createElement('div');
+    d.className = 'chat-line';
+    d.innerHTML = `<b>${esc(m.name)}</b> ${esc(m.text)}`;
+    log.appendChild(d);
+    while (log.children.length > 50) log.firstChild.remove();
+    log.scrollTop = log.scrollHeight;
+  }
+  floatEmoji(emoji, name) {
+    const d = document.createElement('div');
+    d.className = 'float-emoji';
+    d.textContent = emoji;
+    d.title = name || '';
+    d.style.left = (18 + Math.random() * 64) + 'vw';
+    document.body.appendChild(d);
+    setTimeout(() => d.remove(), 1700);
+  }
+
   render_lobby() {
     const room = this.app.room;
     if (!room) return;
@@ -234,6 +310,9 @@ export class UI {
     const me = room.players.find((p) => p.id === room.you);
     const isHost = room.hostId === room.you;
     const readyN = room.players.filter((p) => p.ready).length;
+    const prevIn = $('#chat-in', e);
+    const wasFocused = !!prevIn && document.activeElement === prevIn;
+    if (prevIn) this.chatDraft = prevIn.value;
     const slots = [];
     for (let i = 0; i < 10; i++) {
       const p = room.players[i];
@@ -242,6 +321,15 @@ export class UI {
       else slots.push(`<div class="pl empty"><span style="width:34px"></span><span class="nm">빈 자리</span></div>`);
     }
     const ro = !isHost;
+    const votes = room.votes || {};
+    const voteTotal = Object.values(votes).reduce((s, n) => s + n, 0);
+    const top = room.voteTop || null;
+    const topName = top ? (mapById(top)?.name || top) : '';
+    const myVoteName = room.myVote ? (mapById(room.myVote)?.name || room.myVote) : '';
+    const voteBanner = `<div class="vote-banner">
+      <span class="vote-info">🗳️ <b>다음 맵 투표</b> ${voteTotal ? `${voteTotal}표${top ? ` · 최다 <b>${esc(topName)}</b>` : ''}` : '<span class="sub">맵을 눌러 투표해 보세요</span>'}${myVoteName ? ` · 내 투표 <b>${esc(myVoteName)}</b>` : ''}</span>
+      ${isHost && top ? `<button class="btn tiny go" data-act="room-apply-vote">✅ 최다 득표 맵으로 변경</button>` : ''}
+    </div>`;
     e.innerHTML = `
       <div class="panel glass players">
         <div class="room-head"><div><div class="lbl" style="margin:0 0 4px">ROOM CODE</div><div class="room-code">${room.code}</div></div><button class="btn ghost" data-act="copy">🔗 초대 링크 복사</button></div>
@@ -250,13 +338,18 @@ export class UI {
       </div>
       <div class="lobby-right">
         <div class="panel glass" style="flex:1">
-          <h2>코스 ${isHost ? '' : '<small class="sub" style="font-family:var(--font);font-size:.8rem"> · 방장이 선택해요</small>'}</h2>
-          <div class="maps">${this.mapCards(room.settings.map, 'room-map', ro)}</div>
+          <h2>코스 ${isHost ? '' : '<small class="sub" style="font-family:var(--font);font-size:.8rem"> · 방장이 선택해요 · 맵을 누르면 다음 맵 투표!</small>'}</h2>
+          ${voteBanner}
+          <div class="maps">${this.mapCards(room.settings.map, 'room-map', false, votes, room.myVote)}</div>
           <div class="row" style="margin-top:14px;flex-wrap:wrap">
             <div><label class="f">AI 난이도</label>${this.diffSeg(room.settings.diff, 'room-diff', ro)}</div>
             <div class="spacer"></div>
             <div><label class="f">AI 채우기</label><button class="toggle ${room.settings.fill ? 'on' : ''} ${ro ? 'ro' : ''}" data-act="room-fill"><span class="sw"></span>${room.settings.fill ? '10명까지' : '사람만'}</button></div>
           </div>
+        </div>
+        <div class="panel glass chat-panel">
+          <div class="chat-head"><span>💬 대기실 채팅</span><span class="sub">이모지를 눌러 반응해 보세요</span></div>
+          ${this.chatHtml(room.chat)}
         </div>
         <div class="lobby-actions">
           <button class="btn ghost" data-act="leave" style="flex:0 0 auto">나가기</button>
@@ -265,6 +358,8 @@ export class UI {
         </div>
       </div>`;
     this.bind(e);
+    this.wireChat(e);
+    if (wasFocused) { const inp = $('#chat-in', e); if (inp) { inp.focus(); const n = inp.value.length; try { inp.setSelectionRange(n, n); } catch {} } }
   }
 
   // ------------------------------------------------------------ 결과
@@ -283,18 +378,25 @@ export class UI {
       : '<div class="res-reward guest">게스트는 코인을 받을 수 없어요. 로그인하면 코인을 모아 스킨을 살 수 있어요!</div>';
     const me = list.find((x) => x.id === meId) || list[0];
     const msg = me.place === 1 ? '🥇 우승! 최고예요!' : me.place === 2 ? '🥈 아쉽다! 2위' : me.place === 3 ? '🥉 시상대 입성!' : me.time == null ? '완주하지 못했어요' : '다음엔 더 빨리 달려봐요!';
+    const rp = this.app.game?.lastReplay;
+    const canReplay = !!(rp && Array.isArray(rp.frames) && rp.frames.length > 1);
     const e = this.el.results;
+    const prevIn = $('#chat-in', e);
+    if (prevIn) this.chatDraft = prevIn.value;
     e.innerHTML = `
       <div class="panel glass">
         <div class="res-head"><div class="res-place">${me.place}<small style="font-size:.4em">위</small></div><div><div class="res-msg">${msg}</div><div class="sub">기록 ${fmtTime(me.time)} · 트릭 점수 ${me.score}</div></div></div>
         ${rwHtml}
         <div class="rt">${list.map((x) => `<div class="rr ${x.id === meId ? 'me' : ''}"><span class="pn">${x.place}</span><img src="${avatarURL(x.char, 68)}" alt=""><span>${esc(x.name)}${x.ai ? '<small>AI</small>' : ''}</span><span class="tm">${fmtTime(x.time)}</span><span class="sc">${x.score}점</span></div>`).join('')}</div>
+        ${mode === 'online' ? `<div class="chat-panel res-chat"><div class="chat-head"><span>💬 대기실 채팅</span><span class="sub">이모지로 반응!</span></div>${this.chatHtml(this.app.room?.chat || [])}</div>` : ''}
         <div class="res-btns">
           ${mode === 'solo' ? '<button class="btn ghost" data-act="title">메뉴로</button><button class="btn go big" data-act="again">다시 달리기</button>' : '<button class="btn ghost" data-act="leave">방 나가기</button><button class="btn go big" data-act="again">대기실로</button>'}
+          ${canReplay ? '<button class="btn" data-act="replay">🎬 리플레이</button>' : ''}
           <button class="btn" data-act="lb-open" ${mapId ? `data-map="${esc(mapId)}"` : ''}>🏆 순위표</button>
         </div>
       </div>`;
     this.bind(e);
+    if (mode === 'online') this.wireChat(e);
   }
 
   setReward(r) {
@@ -336,7 +438,7 @@ export class UI {
         <label class="f" style="margin-top:16px">🎁 보상 코드</label>
         <div class="row redeem-row"><input class="txt" id="redeem-in" maxlength="20" placeholder="코드를 입력하세요" autocomplete="off" autocapitalize="characters" spellcheck="false"><button class="btn go" data-act="redeem">받기</button></div>
         <p class="hint">보상 코드를 입력하면 코인이 바로 지급돼요. 스킨·설정·키 배치는 계정에 자동 저장돼요.</p>
-        <div class="row" style="margin-top:14px;flex-wrap:wrap"><button class="btn ghost" data-act="title">← 뒤로</button><button class="btn" data-act="lb-open">🏆 순위표</button><button class="btn" data-act="go" data-to="shop">🛒 상점</button><button class="btn hot spacer" data-act="logout">로그아웃</button></div>
+        <div class="row" style="margin-top:14px;flex-wrap:wrap"><button class="btn ghost" data-act="title">← 뒤로</button>${this.missionBtn(false)}<button class="btn" data-act="lb-open">🏆 순위표</button><button class="btn" data-act="go" data-to="shop">🛒 상점</button><button class="btn hot spacer" data-act="logout">로그아웃</button></div>
       </div>`;
     this.bind(e);
     const ri = $('#redeem-in', e);
@@ -377,6 +479,71 @@ export class UI {
     this.bind(e);
     const sri = $('#shop-redeem-in', e);
     if (sri) sri.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') this.redeemCode(); });
+  }
+
+  // ------------------------------------------------------------ ⚡ 미션 · 업적
+  async claimMission(kind, id) {
+    try {
+      const j = await this.app.claimMission(kind, id);
+      this.toast(`🎉 보상 +${Number(j.rewardCoins).toLocaleString()} 🪙 받았어요!`);
+    } catch (e) { this.toast(e.message, true); }
+    if (this.current === 'missions') this.render_missions();
+  }
+  render_missions() {
+    const e = this.el.missions;
+    const u = this.app.account.user;
+    if (!u) { this.show('auth'); return; }
+    const ms = u.missions || { daily: { day: '', missions: [] }, achievements: [], claimableCount: 0 };
+    const row = (m, kind, doneLabel) => {
+      const pct = Math.min(100, Math.round((m.progress / Math.max(1, m.target)) * 100));
+      let btn;
+      if (m.claimable) btn = `<button class="btn tiny go m-claim" data-act="mission-claim" data-kind="${kind}" data-id="${esc(m.id)}">보상 받기</button>`;
+      else if (m.claimed) btn = `<button class="btn tiny" disabled>${doneLabel}</button>`;
+      else btn = `<button class="btn tiny ghost" disabled>진행 중</button>`;
+      return `<div class="ms-row ${m.claimable ? 'claimable' : ''} ${m.claimed ? 'claimed' : ''} ${m.done ? 'done' : ''}">
+        <div class="ms-ico">${m.icon || '⭐'}</div>
+        <div class="ms-main">
+          <div class="ms-top"><b>${esc(m.title)}</b><span class="ms-rw">🪙 +${Number(m.reward).toLocaleString()}</span></div>
+          ${m.desc ? `<div class="ms-desc sub">${esc(m.desc)}</div>` : ''}
+          <div class="ms-prog"><div class="bar"><i style="width:${pct}%"></i></div><span class="ms-num">${Number(m.progress).toLocaleString()} / ${Number(m.target).toLocaleString()}</span></div>
+        </div>
+        <div class="ms-btn">${btn}</div>
+      </div>`;
+    };
+    const cc = ms.claimableCount || 0;
+    e.innerHTML = `
+      <div class="panel glass missions-panel">
+        <div class="lb-head">
+          <div><h2>⚡ 미션 · 업적</h2><div class="sub">데일리 미션은 매일 자정(KST)에 새로 나와요 · 업적은 한 번 달성하면 끝!${cc ? ` · <b class="ms-cc">받을 보상 ${cc}개</b>` : ''}</div></div>
+          <div class="row"><button class="btn ghost" data-act="title">← 뒤로</button></div>
+        </div>
+        <div class="ms-sec">📅 오늘의 데일리 미션 <span class="sub">${esc(ms.daily?.day || '')}</span></div>
+        <div class="ms-list">${(ms.daily?.missions || []).map((m) => row(m, 'daily', '완료됨')).join('') || '<div class="lb-empty">오늘의 미션이 없어요</div>'}</div>
+        <div class="ms-sec">🏅 업적</div>
+        <div class="ms-list">${(ms.achievements || []).map((m) => row(m, 'achievement', '달성 완료')).join('')}</div>
+        <p class="hint">보상을 받으면 코인이 바로 계정에 들어가요. 데일리 미션은 하루가 지나면 진행도와 수령 기록이 새로 시작돼요.</p>
+      </div>`;
+    this.bind(e);
+  }
+
+  // ------------------------------------------------------------ 🎬 리플레이 바
+  showReplayBar(rp) {
+    const el = $('#replay-ui'); if (!el) return;
+    el.classList.remove('hidden');
+    const map = mapById(rp.mapId);
+    $('#rp-map').textContent = `${map.name} · ${rp.mode === 'online' ? '온라인 레이스' : '혼자 달리기'}`;
+    this.rpSeeking = false;
+    this.updateReplayBar(this.app.game.replayState || { t: 0, duration: 0, playing: true, speed: 1 });
+  }
+  hideReplayBar() { $('#replay-ui')?.classList.add('hidden'); this.rpSeeking = false; }
+  updateReplayBar(rs) {
+    if (!rs || $('#replay-ui')?.classList.contains('hidden')) return;
+    const dur = Math.max(0.01, rs.duration || 0);
+    const seek = $('#rp-seek');
+    if (seek && !this.rpSeeking) seek.value = String(Math.round(Math.max(0, Math.min(1, rs.t / dur)) * 1000));
+    const tm = $('#rp-time'); if (tm) tm.textContent = `${fmtTime(rs.t)} / ${fmtTime(rs.duration)}`;
+    const pb = $('#rp-play'); if (pb) pb.textContent = rs.playing ? '❚❚' : '▶';
+    const sb = $('#rp-speed'); if (sb) sb.textContent = rs.speed === 2 ? '2x' : '1x';
   }
 
   // ------------------------------------------------------------ 글로벌 순위표
