@@ -12,7 +12,7 @@
   <link rel="apple-touch-icon" href="/icons/icon-180.png">
   <title>SKIII · 3D 스키 레이싱</title>
   <meta name="description" content="점프대에서 공중 트릭을 날리며 AI 9명과 달리는 3D 스키 레이싱. 친구들과 온라인 대기실에서 함께 즐기세요.">
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230b1530'/%3E%3Cpath d='M16 50 L30 14 M30 50 L44 14 M44 50 L58 14' stroke='%234de1ff' stroke-width='6' stroke-linecap='round'/%3E%3C/svg%3E">
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1024 1024'%3E%3Crect width='1024' height='1024' rx='224' fill='%230b1127'/%3E%3Cg transform='translate(512 512) scale(1.12) rotate(-45)'%3E%3Cg fill='%23ffffff'%3E%3Cpath d='M288.11 -23.5 L315.38 23.5 L-288.11 23.5 L-315.38 -23.5 L288.11 -23.5'/%3E%3Cpath d='M122.64 -308.73 L263.74 -65.5 L-335.59 -65.5 A55.5 55.5 0 0 1 -308.73 -122.64 L46.78 -328.88 A55.5 55.5 0 0 1 122.64 -308.73 M206.86 -23.5 L-315.38 -23.5 L-328.88 -46.78 A55.5 55.5 0 0 1 -335.59 -65.5 L137.3 -65.5 A78.6 78.6 0 0 1 206.86 -23.5'/%3E%3Cpath d='M122.64 -308.73 L263.74 -65.5 L-335.59 -65.5 A55.5 55.5 0 0 1 -308.73 -122.64 L46.78 -328.88 A55.5 55.5 0 0 1 122.64 -308.73 M206.86 -23.5 L-315.38 -23.5 L-328.88 -46.78 A55.5 55.5 0 0 1 -335.59 -65.5 L137.3 -65.5 A78.6 78.6 0 0 1 206.86 -23.5' transform='rotate(180)'/%3E%3C/g%3E%3Cg fill='%2303e3fd'%3E%3Cpath d='M-277.26 -65.5 L137.3 -65.5 A78.6 78.6 0 0 1 206.86 -23.5 L-218.36 -23.5 A71.8 71.8 0 0 1 -277.26 -65.5 Z'/%3E%3Cpath d='M-277.26 -65.5 L137.3 -65.5 A78.6 78.6 0 0 1 206.86 -23.5 L-218.36 -23.5 A71.8 71.8 0 0 1 -277.26 -65.5 Z' transform='rotate(180)'/%3E%3C/g%3E%3C/g%3E%3C/svg%3E">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Black+Han+Sans&family=Noto+Sans+KR:wght@400;500;700;900&display=swap" rel="stylesheet">
@@ -119,7 +119,7 @@
     <button class="btn ghost" id="te-reset">초기화</button><button class="btn go" id="te-done">완료</button>
   </div>
   <div id="pause" class="overlay hidden"></div>
-  <div id="loading" class="overlay"><div class="loader"><div class="logo-sm">SKIII</div><div class="ld-bar"><i></i></div><p id="ld-text">눈 쌓는 중…</p></div></div>
+  <div id="loading" class="overlay"><div class="loader"><div class="logo-sm"><img class="logo-sm-mark" src="/icons/skiii-mark.svg" alt="" aria-hidden="true"><span class="logo-sm-txt">SKIII</span></div><div class="ld-bar"><i></i></div><p id="ld-text">눈 쌓는 중…</p></div></div>
   <div id="toasts"></div>
 
   <noscript><p style="position:fixed;inset:0;display:grid;place-items:center;color:#fff">이 게임은 JavaScript가 필요해요.</p></noscript>

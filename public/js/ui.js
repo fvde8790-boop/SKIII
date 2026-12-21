@@ -177,7 +177,7 @@ export class UI {
     e.innerHTML = `
       <div class="corner">${this.coinChip()}${this.fsBtn()}</div>
       <div class="title-left">
-        <div><div class="logo" aria-label="SKIII">SKIII</div><div class="tag">3D SKI RACING</div></div>
+        <div class="brand"><img class="brand-mark" src="/icons/skiii-mark.svg" alt="" aria-hidden="true"><div><div class="logo" aria-label="SKIII">SKIII</div><div class="tag">3D SKI RACING</div></div></div>
         <div class="menu">
           <button class="btn primary big" data-act="go" data-to="solo"><span class="ico">🎿</span><span>솔로 플레이<small>AI 9명과 레이스</small></span></button>
           <button class="btn" data-act="online-open"><span class="ico">🌐</span><span>온라인<small>방 만들기 · 대기실 · 준비</small></span></button>
