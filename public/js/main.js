@@ -16,6 +16,7 @@ import { sanitizeTouch } from '/shared/touch.js';
 import { DEFAULT_KEYS, sanitizeKeys } from '/shared/keys.js';
 import { FREE_CHARS, FREE_BOARDS, skinById } from '/shared/skins.js';
 import { applyViewport, viewSize, lockLandscape } from './viewport.js';
+import { installTouchScroll } from './touchscroll.js';
 
 applyViewport();   // html.rot / 논리 브레이크포인트 클래스 초기화
 const $ = (s) => document.querySelector(s);
@@ -66,6 +67,7 @@ class App {
 
     this.account.onChange = () => { if (['title', 'menu', 'shop', 'account', 'custom', 'friends'].includes(this.ui.current)) this.ui.show(this.ui.current); };
     applyTouch(this.touch);
+    installTouchScroll();   // html.rot 90° 회전 상태에서 설정·패널 터치 스크롤 보정
     this.bindGlobal();
     this.bindNet();
     this.resize();

@@ -7,12 +7,15 @@
   --vw: 1vw; --vh: 1vh;
 }
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
-html, body { margin: 0; height: 100%; height: 100dvh; overflow: hidden; background: #0b1530; color: #fff; font-family: var(--font); user-select: none; -webkit-user-select: none; touch-action: none; }
+/* html/body 에 touch-action: none 을 두면 자손(설정 패널 등)의 touch-action: pan-y 와 교집합이 none 이 되어
+   네이티브 터치 스크롤이 페이지 전체에서 막힌다. 여기서는 브라우저 기본 제스처만 막고 패닝은 허용한다.
+   게임 캔버스·터치 버튼처럼 스크롤이 없어야 하는 요소는 각자 touch-action: none 을 유지한다. */
+html, body { margin: 0; height: 100%; height: 100dvh; overflow: hidden; background: #0b1530; color: #fff; font-family: var(--font); user-select: none; -webkit-user-select: none; touch-action: manipulation; overscroll-behavior: none; }
 /* 가로 화면 고정: 세로로 들고 있어도 #app 을 90° 회전해 가로 레이아웃을 꽉 채움 (iOS Safari 등) */
 #app { position: fixed; inset: 0; width: 100%; height: 100%; overflow: hidden; }
 html.rot { --vw: 1vh; --vh: 1vw; }
 html.rot #app { inset: auto; left: 0; top: 0; width: var(--lw); height: var(--lh); transform-origin: 0 0; transform: translate(var(--pw), 0) rotate(90deg); }
-canvas#gl { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+canvas#gl { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
 @media (display-mode: fullscreen), (display-mode: standalone) { .fs-only-browser { display: none !important; } }
 .hidden { display: none !important; }
 .vignette { position: fixed; inset: 0; pointer-events: none; background: radial-gradient(ellipse at 50% 45%, transparent 55%, rgba(5, 10, 30, .38) 100%); }
@@ -22,8 +25,11 @@ kbd { display: inline-block; min-width: 1.6em; padding: .05em .45em; border-radi
 
 .glass { background: var(--glass); border: 1px solid var(--glass-b); backdrop-filter: blur(14px) saturate(1.3); -webkit-backdrop-filter: blur(14px) saturate(1.3); box-shadow: 0 8px 30px rgba(5, 10, 40, .28); border-radius: 18px; }
 
-/* 스크롤 되는 패널은 터치 스크롤 허용 */
+/* 스크롤 되는 패널은 터치 스크롤 허용 (부모 html/body 의 manipulation 과 교집합 → pan-y) */
 .screen, .screen * { touch-action: pan-y; }
+/* html.rot 상태에서는 90° 회전된 컨테이너 안의 네이티브 스크롤이 축이 꼬이므로 JS(touchscroll.js)가
+   논리 Y축 이동량으로 scrollTop 을 직접 움직인다. 네이티브 패닝은 꺼서 이중 스크롤을 막는다. */
+html.rot .screen, html.rot .screen * { touch-action: none; -webkit-overflow-scrolling: auto; }
 
 /* ---------- 버튼 ---------- */
 button { font-family: inherit; cursor: pointer; border: 0; color: inherit; }
@@ -40,8 +46,8 @@ button { font-family: inherit; cursor: pointer; border: 0; color: inherit; }
 
 /* ---------- 화면 공통 ---------- */
 #screens { position: fixed; inset: 0; pointer-events: none; }
-.screen { position: absolute; inset: 0; display: none; padding: calc(24px + var(--sat)) 28px calc(24px + var(--sab)); pointer-events: none; }
-.screen.on { display: flex; animation: scrIn .45s cubic-bezier(.2, .8, .2, 1); }
+.screen { position: absolute; inset: 0; display: none; padding: calc(24px + var(--sat)) 28px calc(24px + var(--sab)); pointer-events: none; overflow-y: auto; overflow-x: hidden; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; }
+.screen.on { display: flex; pointer-events: auto; touch-action: pan-y; animation: scrIn .45s cubic-bezier(.2, .8, .2, 1); }
 .screen > * { pointer-events: auto; }
 @keyframes scrIn { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: none; } }
 h1, h2, h3 { margin: 0; }
@@ -92,14 +98,14 @@ h1, h2, h3 { margin: 0; }
 
 /* ---------- 솔로 / 설정 ---------- */
 #s-solo, #s-lobby { gap: 22px; align-items: stretch; }
-#s-solo .panel.maps-p { width: min(520px, 100%); overflow: auto; display: flex; flex-direction: column; }
+#s-solo .panel.maps-p { width: min(520px, 100%); overflow-y: auto; overflow-x: hidden; display: flex; flex-direction: column; -webkit-overflow-scrolling: touch; touch-action: pan-y; }
 .solo-side { display: flex; flex-direction: column; gap: 14px; justify-content: flex-end; margin-left: auto; align-items: flex-end; }
 .solo-side .panel { width: 300px; }
 label.f { display: block; font-size: .8rem; font-weight: 800; letter-spacing: .08em; opacity: .85; margin: 0 0 8px; }
 
 /* ---------- 커스터마이즈 ---------- */
 #s-custom { gap: 22px; align-items: stretch; }
-#s-custom .panel { width: min(520px, 100%); overflow: auto; }
+#s-custom .panel { width: min(520px, 100%); overflow-y: auto; overflow-x: hidden; -webkit-overflow-scrolling: touch; touch-action: pan-y; }
 .txt { width: 100%; padding: .75em 1em; border-radius: 14px; border: 1px solid rgba(255,255,255,.35); background: rgba(8,16,40,.5); color: #fff; font: 800 1.1rem var(--font); outline: none; user-select: text; -webkit-user-select: text; }
 .txt:focus { border-color: var(--aqua); box-shadow: 0 0 0 3px rgba(77,225,255,.25); }
 .grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
@@ -113,7 +119,7 @@ label.f { display: block; font-size: .8rem; font-weight: 800; letter-spacing: .0
 
 /* ---------- 온라인 ---------- */
 #s-online { align-items: center; justify-content: center; }
-#s-online .panel { width: min(460px, 100%); }
+#s-online .panel { width: min(460px, 100%); max-height: 100%; overflow-y: auto; -webkit-overflow-scrolling: touch; touch-action: pan-y; overscroll-behavior: contain; }
 .status { min-height: 1.4em; font-size: .9rem; font-weight: 700; color: var(--sun); margin-top: 10px; }
 .code-in { text-align: center; letter-spacing: .5em; text-transform: uppercase; font-family: var(--display); font-size: 1.6rem; padding-left: 1.2em; }
 .or { text-align: center; opacity: .6; font-size: .8rem; letter-spacing: .3em; margin: 4px 0; }
@@ -122,7 +128,7 @@ label.f { display: block; font-size: .8rem; font-weight: 800; letter-spacing: .0
 #s-lobby .panel.players { width: min(470px, 100%); display: flex; flex-direction: column; }
 .room-head { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; }
 .room-code { font-family: var(--display); font-size: 2.4rem; letter-spacing: .18em; line-height: 1; padding: .1em .35em .05em .5em; border-radius: 14px; background: rgba(255,255,255,.14); border: 1px dashed rgba(255,255,255,.5); }
-.plist { display: flex; flex-direction: column; gap: 6px; flex: 1; overflow: auto; }
+.plist { display: flex; flex-direction: column; gap: 6px; flex: 1; overflow-y: auto; overflow-x: hidden; -webkit-overflow-scrolling: touch; touch-action: pan-y; }
 .pl { display: flex; align-items: center; gap: 10px; padding: 6px 10px; border-radius: 14px; background: rgba(8,16,40,.5); border: 1px solid rgba(255,255,255,.14); min-height: 46px; }
 .pl.me { border-color: var(--sun); background: rgba(255,210,63,.12); }
 .pl img { width: 34px; height: 34px; border-radius: 50%; }
@@ -133,7 +139,7 @@ label.f { display: block; font-size: .8rem; font-weight: 800; letter-spacing: .0
 .pill { padding: .2em .75em; border-radius: 99px; font-size: .78rem; font-weight: 900; background: rgba(255,255,255,.14); }
 .pill.rd { background: #3fd06b; color: #053317; }
 .lobby-right { margin-left: auto; width: min(480px, 100%); display: flex; flex-direction: column; gap: 14px; }
-.lobby-right .panel { overflow: auto; }
+.lobby-right .panel { overflow-y: auto; overflow-x: hidden; -webkit-overflow-scrolling: touch; touch-action: pan-y; }
 .lobby-actions { display: flex; gap: 12px; margin-top: 14px; }
 .lobby-actions .btn { flex: 1; }
 .toggle { display: inline-flex; align-items: center; gap: 10px; font-weight: 800; }
@@ -149,7 +155,7 @@ label.f { display: block; font-size: .8rem; font-weight: 800; letter-spacing: .0
 .res-head { display: flex; align-items: center; gap: 18px; margin-bottom: 12px; }
 .res-place { font-family: var(--display); font-size: 3.6rem; line-height: 1; background: linear-gradient(180deg, #fff, #ffd23f); -webkit-background-clip: text; background-clip: text; color: transparent; filter: drop-shadow(0 4px 0 rgba(160,90,0,.6)); }
 .res-msg { font-size: 1.15rem; font-weight: 800; }
-.rt { overflow: auto; display: flex; flex-direction: column; gap: 4px; min-height: 0; }
+.rt { overflow-y: auto; overflow-x: hidden; display: flex; flex-direction: column; gap: 4px; min-height: 0; -webkit-overflow-scrolling: touch; touch-action: pan-y; }
 .rr { display: grid; grid-template-columns: 40px 34px 1fr auto auto; align-items: center; gap: 10px; padding: 2px 12px 2px 8px; border-radius: 12px; background: rgba(8,16,40,.5); border: 1px solid rgba(255,255,255,.12); font-weight: 700; }
 .rr.me { border-color: var(--sun); background: rgba(255,210,63,.16); }
 .rr .pn { font-family: var(--display); font-size: 1.3rem; text-align: center; }
@@ -282,7 +288,7 @@ html.bp-h520 #touch .right .jump { width: 76px; height: 76px; }
 .coin { color: var(--sun); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .chip .nm { max-width: 9em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-.center-panel { margin: auto; width: min(440px, 100%); max-height: 100%; overflow: auto; }
+.center-panel { margin: auto; width: min(440px, 100%); max-height: 100%; overflow-y: auto; overflow-x: hidden; -webkit-overflow-scrolling: touch; touch-action: pan-y; overscroll-behavior: contain; }
 .tabs { display: flex; gap: 6px; margin-bottom: 16px; }
 .tabs button { flex: 1; padding: .7em; border-radius: 12px; font-weight: 900; background: rgba(8,16,40,.5); border: 1px solid rgba(255,255,255,.2); opacity: .7; }
 .tabs button.sel { opacity: 1; background: linear-gradient(180deg, #7af0ff, #2ec4ff); color: #04243a; border-color: transparent; }
@@ -300,7 +306,7 @@ html.bp-h520 #touch .right .jump { width: 76px; height: 76px; }
 #s-shop .panel { width: min(560px, 100%); display: flex; flex-direction: column; min-height: 0; }
 .shop-head { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; }
 .shop-head h2 { margin: 0; flex: 1; }
-.shop-grid { overflow: auto; flex: 1; min-height: 0; padding: 4px; margin: 0 -4px; display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 10px; align-content: start; }
+.shop-grid { overflow-y: auto; overflow-x: hidden; flex: 1; min-height: 0; padding: 4px; margin: 0 -4px; display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 10px; align-content: start; -webkit-overflow-scrolling: touch; touch-action: pan-y; overscroll-behavior: contain; }
 .skin { --rc: #9bb0c9; }
 .skin.rar { border-color: color-mix(in srgb, var(--rc) 55%, transparent); }
 .skin.rar.sel { border-color: var(--sun); }
@@ -317,8 +323,8 @@ html.bp-h520 #touch .right .jump { width: 76px; height: 76px; }
 .res-reward.guest { background: rgba(8,16,40,.5); border-color: rgba(255,255,255,.25); color: #fff; font-weight: 700; font-size: .88rem; }
 
 /* 설정 */
-#s-settings { overflow: auto; }
-#s-settings .panel { margin: auto; width: min(520px, 100%); }
+#s-settings { overflow-y: auto; overflow-x: hidden; -webkit-overflow-scrolling: touch; touch-action: pan-y; }
+#s-settings .panel { margin: auto; width: min(520px, 100%); max-height: 100%; overflow-y: auto; overflow-x: hidden; -webkit-overflow-scrolling: touch; touch-action: pan-y; overscroll-behavior: contain; }
 .sec { font-family: var(--display); font-size: 1.15rem; letter-spacing: .04em; margin: 22px 0 10px; padding-top: 14px; border-top: 1px solid rgba(255,255,255,.18); color: var(--aqua); }
 .sec:first-of-type { margin-top: 8px; }
 .kb { display: grid; grid-template-columns: 1fr auto auto; gap: 8px; align-items: center; }
@@ -380,8 +386,8 @@ html.bp-h520 .stat b { font-size: 1.1rem; }
 .redeem-lbl { font-size: .82rem; font-weight: 900; white-space: nowrap; opacity: .9; }
 
 /* 리더보드 */
-#s-leaderboard, #s-admin { align-items: center; justify-content: center; overflow: auto; }
-.lb-panel, .admin-panel { width: min(760px, 100%); max-height: 100%; display: flex; flex-direction: column; min-height: 0; }
+#s-leaderboard, #s-admin { align-items: center; justify-content: center; overflow-y: auto; overflow-x: hidden; -webkit-overflow-scrolling: touch; }
+.lb-panel, .admin-panel { width: min(760px, 100%); max-height: 100%; display: flex; flex-direction: column; min-height: 0; overflow-y: auto; overflow-x: hidden; -webkit-overflow-scrolling: touch; touch-action: pan-y; overscroll-behavior: contain; }
 .lb-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 10px; }
 .lb-head h2 { margin-bottom: 4px; }
 .lb-controls { display: flex; flex-direction: column; gap: 10px; margin-bottom: 10px; }
@@ -389,7 +395,7 @@ html.bp-h520 .stat b { font-size: 1.1rem; }
 .lb-map { padding: .45em .8em; border-radius: 999px; font-weight: 800; font-size: .82rem; background: rgba(8,16,40,.5); border: 1px solid rgba(255,255,255,.22); opacity: .8; }
 .lb-map:hover { border-color: var(--aqua); opacity: 1; }
 .lb-map.sel { background: linear-gradient(180deg, #7af0ff, #2ec4ff); color: #04243a; border-color: transparent; opacity: 1; box-shadow: 0 2px 0 #1581b8; }
-.lb-list { overflow: auto; min-height: 0; display: flex; flex-direction: column; gap: 6px; padding-right: 2px; }
+.lb-list { overflow-y: auto; overflow-x: hidden; min-height: 0; display: flex; flex-direction: column; gap: 6px; padding-right: 2px; -webkit-overflow-scrolling: touch; touch-action: pan-y; overscroll-behavior: contain; }
 .lb-row { display: flex; align-items: center; gap: 10px; padding: 10px 14px; border-radius: 14px; background: rgba(8,16,40,.5); border: 1px solid rgba(255,255,255,.14); font-weight: 800; }
 .lb-row.me { border-color: var(--sun); background: rgba(255,210,63,.14); }
 .lb-rank { width: 2.2em; text-align: center; font-size: 1.05rem; font-weight: 900; }
@@ -402,7 +408,7 @@ html.bp-h520 .stat b { font-size: 1.1rem; }
 
 /* 관리자 */
 .ad-sec { font-family: var(--display); font-size: 1.1rem; letter-spacing: .03em; color: var(--sun); margin: 16px 0 8px; }
-.ad-list, .cp-list { display: flex; flex-direction: column; gap: 6px; overflow: auto; }
+.ad-list, .cp-list { display: flex; flex-direction: column; gap: 6px; overflow-y: auto; overflow-x: hidden; -webkit-overflow-scrolling: touch; touch-action: pan-y; }
 .ad-list { max-height: calc(34 * var(--vh)); min-height: 0; }
 .cp-list { max-height: calc(22 * var(--vh)); min-height: 0; margin-top: 8px; }
 .ad-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding: 10px 12px; border-radius: 14px; background: rgba(8,16,40,.5); border: 1px solid rgba(255,255,255,.14); }
@@ -433,8 +439,8 @@ html.bp-w640 .lb-panel, html.bp-w640 .admin-panel { width: 100%; }
 
 /* ================= ⚡ 미션 · 업적 · 💬 채팅/투표 · 🎬 리플레이 ================= */
 /* 미션 · 업적 */
-#s-missions { align-items: center; justify-content: center; overflow: auto; }
-.missions-panel { width: min(700px, 100%); max-height: 100%; display: flex; flex-direction: column; min-height: 0; overflow: auto; }
+#s-missions { align-items: center; justify-content: center; overflow-y: auto; overflow-x: hidden; -webkit-overflow-scrolling: touch; }
+.missions-panel { width: min(700px, 100%); max-height: 100%; display: flex; flex-direction: column; min-height: 0; overflow-y: auto; overflow-x: hidden; -webkit-overflow-scrolling: touch; touch-action: pan-y; overscroll-behavior: contain; }
 .ms-sec { font-family: var(--display); font-size: 1.15rem; letter-spacing: .03em; color: var(--aqua); margin: 16px 0 8px; }
 .ms-sec:first-of-type { margin-top: 4px; }
 .ms-cc { color: var(--sun); }
@@ -464,7 +470,7 @@ html.bp-w640 .lb-panel, html.bp-w640 .admin-panel { width: 100%; }
 .chat-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; font-weight: 900; font-size: .9rem; margin-bottom: 6px; }
 .chat-head .sub { font-size: .72rem; font-weight: 600; }
 .chat-box { display: flex; flex-direction: column; gap: 6px; }
-.chat-log { height: 86px; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; padding: 6px 8px; border-radius: 12px; background: rgba(8,16,40,.5); border: 1px solid rgba(255,255,255,.12); font-size: .82rem; line-height: 1.35; user-select: text; -webkit-user-select: text; touch-action: pan-y; }
+.chat-log { height: 86px; overflow-y: auto; -webkit-overflow-scrolling: touch; display: flex; flex-direction: column; gap: 4px; padding: 6px 8px; border-radius: 12px; background: rgba(8,16,40,.5); border: 1px solid rgba(255,255,255,.12); font-size: .82rem; line-height: 1.35; user-select: text; -webkit-user-select: text; touch-action: pan-y; }
 .chat-line { word-break: break-word; }
 .chat-line b { color: var(--aqua); font-weight: 900; margin-right: 4px; }
 .chat-empty { opacity: .55; font-size: .78rem; }
@@ -515,8 +521,8 @@ html.bp-w640 .ms-rw { margin-left: 0; }
 .menu-open-btn .ico { font-size: 1.35rem; }
 .menu-open-btn .menu-dot { position: absolute; top: -8px; right: -8px; margin: 0; box-shadow: 0 0 0 3px rgba(11, 21, 48, .6); }
 
-#s-menu { align-items: center; justify-content: center; overflow: auto; }
-.menu-panel { margin: auto; width: min(520px, 100%); max-height: 100%; overflow: auto; }
+#s-menu { align-items: center; justify-content: center; overflow-y: auto; overflow-x: hidden; -webkit-overflow-scrolling: touch; }
+.menu-panel { margin: auto; width: min(520px, 100%); max-height: 100%; overflow-y: auto; overflow-x: hidden; -webkit-overflow-scrolling: touch; touch-action: pan-y; overscroll-behavior: contain; }
 .menu-panel .lb-head { align-items: center; margin-bottom: 14px; }
 .menu-panel .lb-head h2 { margin-bottom: 2px; }
 .menu-panel .lb-head .sub { overflow-wrap: anywhere; }
@@ -577,8 +583,8 @@ html.bp-h520 .menu-item .mi-txt small { display: none; }
 .sp-note { flex: 1; font-size: .78rem; font-weight: 700; opacity: .85; text-align: center; line-height: 1.3; }
 
 /* 👥 친구 화면 */
-#s-friends { align-items: center; justify-content: center; overflow: auto; }
-.friends-panel { width: min(620px, 100%); max-height: 100%; overflow: auto; }
+#s-friends { align-items: center; justify-content: center; overflow-y: auto; overflow-x: hidden; -webkit-overflow-scrolling: touch; }
+.friends-panel { width: min(620px, 100%); max-height: 100%; overflow-y: auto; overflow-x: hidden; -webkit-overflow-scrolling: touch; touch-action: pan-y; overscroll-behavior: contain; }
 .friends-panel .lb-head { align-items: center; margin-bottom: 12px; }
 .friends-panel .lb-head h2 { margin-bottom: 2px; }
 .fr-add { display: flex; gap: 8px; margin-bottom: 12px; }
