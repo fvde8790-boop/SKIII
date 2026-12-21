@@ -9,6 +9,7 @@ import { World } from './world.js';
 import { RacerView } from './racerview.js';
 import { FX } from './fx.js';
 import { clamp, lerp, shuffle, mulberry32 } from '/shared/rng.js';
+import { viewSize } from './viewport.js';
 
 const wrapPi = (a) => { while (a > Math.PI) a -= Math.PI * 2; while (a < -Math.PI) a += Math.PI * 2; return a; };
 // 리플레이 기록 반올림
@@ -91,7 +92,7 @@ export class Game {
     this.active = true;
     this.hud.setup({ total, map: this.map, length: this.course.length, mode: this.mode });
     this.hud.show(!spectate);
-    this.world.setViewport(window.innerHeight); this.fx.setViewport(window.innerHeight);
+    this.world.setViewport(viewSize().h); this.fx.setViewport(viewSize().h);
 
     // 첫 프레임 초기화
     for (const e of this.entries.values()) if (e.sim) e.view.update(this.simState(e), 0, this.course, this.camera.position);
@@ -122,7 +123,7 @@ export class Game {
     this.input.enabled = false;
   }
 
-  resize() { this.world?.setViewport(window.innerHeight); this.fx?.setViewport(window.innerHeight); }
+  resize() { this.world?.setViewport(viewSize().h); this.fx?.setViewport(viewSize().h); }
 
   go() {
     if (this.mode === 'spectate') {

@@ -15,7 +15,9 @@ import { applyTouch, editTouch } from './touchlayout.js';
 import { sanitizeTouch } from '/shared/touch.js';
 import { DEFAULT_KEYS, sanitizeKeys } from '/shared/keys.js';
 import { FREE_CHARS, FREE_BOARDS, skinById } from '/shared/skins.js';
+import { applyViewport, viewSize, lockLandscape } from './viewport.js';
 
+applyViewport();   // html.rot / 논리 브레이크포인트 클래스 초기화
 const $ = (s) => document.querySelector(s);
 const load = (k, d) => { try { return { ...d, ...JSON.parse(localStorage.getItem(k) || '{}') }; } catch { return d; } };
 const save = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} };
@@ -68,6 +70,8 @@ class App {
     this.bindNet();
     this.resize();
     addEventListener('resize', () => this.resize());
+    addEventListener('orientationchange', () => this.resize());
+    try { screen.orientation?.addEventListener?.('change', () => this.resize()); } catch {}
     this.clock = new THREE.Clock();
     this.account.init().then((u) => { if (u) this.applyUser(true); });
     this.initialMap();
@@ -173,20 +177,21 @@ class App {
     if (!req) { this.ui.toast('아이폰은 공유 버튼 → "홈 화면에 추가"로 전체 화면 앱처럼 쓸 수 있어요'); return; }
     try {
       await req.call(el, { navigationUI: 'hide' });
-      if (coarse) { try { await screen.orientation?.lock?.('landscape'); } catch {} }
+      lockLandscape();
     } catch { this.ui.toast('전체 화면으로 전환하지 못했어요', true); }
   }
 
   applyQuality() {
     const cap = [1.25, 1.5, 2][this.tier()];
     this.renderer.setPixelRatio(Math.min(devicePixelRatio, cap) * (this.perf?.scale ?? 1));
-    if (this.perf) this.renderer.setSize(innerWidth, innerHeight, false);
+    if (this.perf) { const { w, h } = viewSize(); this.renderer.setSize(w, h, false); }
   }
   tier() { return resolveTier(this.settings.quality, this.detected); }
   tierLabel() { return TIER_NAMES[this.tier()]; }
 
   resize() {
-    const w = innerWidth, h = innerHeight;
+    applyViewport();
+    const { w, h } = viewSize();
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h; this.camera.updateProjectionMatrix();
     this.game?.resize();
@@ -198,6 +203,12 @@ class App {
     const unlock = () => { this.audio.unlock(); if (!this.audio.timer && !this.game.active) this.audio.startMusic('menu'); };
     addEventListener('pointerdown', unlock, { once: false });
     addEventListener('keydown', unlock);
+    // 첫 터치/클릭에 가로 화면 고정 시도 (지원 브라우저/PWA)
+    let orientTried = false;
+    const firstGesture = () => { if (orientTried) return; orientTried = true; lockLandscape(); };
+    addEventListener('pointerdown', firstGesture, { once: true });
+    addEventListener('click', firstGesture, { once: true });
+    addEventListener('keydown', firstGesture, { once: true });
     this.input.onPause = () => this.togglePause();
     this.input.onFullscreen = () => this.toggleFullscreen();
     $('#h-fs').addEventListener('click', () => this.toggleFullscreen());
@@ -250,7 +261,7 @@ class App {
     const map = mapById(mapId);
     const course = buildCourse(map);
     const world = new World(this.scene, map, course, { quality: this.tier() });
-    world.setViewport(innerHeight);
+    world.setViewport(viewSize().h);
     this.renderer.toneMappingExposure = map.theme.light.exposure;
     this.showroom = { map, course, world, view: null, p: 14 };
     this.showroomRider();
@@ -268,7 +279,7 @@ class App {
     s.view = new RacerView(this.scene, { char: this.preview?.char || this.profile.char, board: this.preview?.board || this.profile.board, gear: this.profile.gear, name: null, me: true });
   }
   applyViewShift() {
-    const w = innerWidth, h = innerHeight;
+    const { w, h } = viewSize();
     const wide = w > 900;
     const shift = wide ? ({ title: -0.2, custom: -0.2, shop: -0.2 }[this.ui?.current] ?? 0) : 0;
     if (shift === 0 && this.shiftX === 0 && !this.camera.view) return;
@@ -307,9 +318,10 @@ class App {
 
   // ------------------------------------------------------------ 게임 시작/종료
   async beginGame(cfg) {
+    lockLandscape();   // 솔로·온라인·커스텀 모두 게임 시작 시 가로 고정
     const ld = document.createElement('div');
     ld.className = 'overlay'; ld.style.zIndex = 80; ld.innerHTML = '<div class="loader"><div class="logo-sm"><img class="logo-sm-mark" src="/icons/skiii-mark.svg" alt="" aria-hidden="true"><span class="logo-sm-txt">SKIII</span></div><div class="ld-bar"><i></i></div><p>코스 준비 중…</p></div>';
-    document.body.appendChild(ld);
+    ($('#app') || document.body).appendChild(ld);
     await new Promise((r) => setTimeout(r, 60));
     if (this.game.replayMode) { this.game.exitReplay(); this.ui.hideReplayBar(); }
     this.ui.hideSpectate();
@@ -508,9 +520,10 @@ class App {
 
   // ------------------------------------------------------------ 👀 관전 모드
   async beginSpectate(m) {
+    lockLandscape();
     const ld = document.createElement('div');
     ld.className = 'overlay'; ld.style.zIndex = 80; ld.innerHTML = '<div class="loader"><div class="logo-sm"><img class="logo-sm-mark" src="/icons/skiii-mark.svg" alt="" aria-hidden="true"><span class="logo-sm-txt">SKIII</span></div><div class="ld-bar"><i></i></div><p>관전 준비 중…</p></div>';
-    document.body.appendChild(ld);
+    ($('#app') || document.body).appendChild(ld);
     await new Promise((r) => setTimeout(r, 60));
     if (this.game.replayMode) { this.game.exitReplay(); this.ui.hideReplayBar(); }
     this.ui.hideAll();

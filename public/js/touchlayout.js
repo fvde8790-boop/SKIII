@@ -1,5 +1,6 @@
 // 터치 버튼 배치 적용 + 편집 모드(끌어서 이동, 크기/투명도)
 import { TOUCH_BUTTONS, sanitizeTouch } from '/shared/touch.js';
+import { logicalPoint, viewSize } from './viewport.js';
 
 const $ = (s) => document.querySelector(s);
 
@@ -28,7 +29,10 @@ export function editTouch(layout, { onChange, onDone }) {
     on(b, 'pointerdown', (e) => {
       e.preventDefault(); b.setPointerCapture(e.pointerId); b.classList.add('drag');
       const mv = (ev) => {
-        layout.pos[k] = [Math.min(0.96, Math.max(0.04, ev.clientX / innerWidth)), Math.min(0.94, Math.max(0.06, ev.clientY / innerHeight))];
+        // 세로 회전 상태에서도 #app 논리 좌표로 변환해 위치가 어긋나지 않도록
+        const p = logicalPoint(ev.clientX, ev.clientY);
+        const { w, h } = viewSize();
+        layout.pos[k] = [Math.min(0.96, Math.max(0.04, p.x / w)), Math.min(0.94, Math.max(0.06, p.y / h))];
         applyTouch(layout);
       };
       const up = () => { b.classList.remove('drag'); b.removeEventListener('pointermove', mv); b.removeEventListener('pointerup', up); b.removeEventListener('pointercancel', up); onChange(layout); };

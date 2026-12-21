@@ -4,6 +4,7 @@ import { CHARS, BOARDS, RARITY, skinById } from '/shared/skins.js';
 import { ACTIONS } from '/shared/keys.js';
 import { keyLabel } from './input.js';
 import { avatarURL, boardSwatchURL } from './racerview.js';
+import { viewSize } from './viewport.js';
 
 const $ = (s, r = document) => r.querySelector(s);
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -340,8 +341,8 @@ export class UI {
     d.className = 'float-emoji';
     d.textContent = emoji;
     d.title = name || '';
-    d.style.left = (18 + Math.random() * 64) + 'vw';
-    document.body.appendChild(d);
+    d.style.left = ((18 + Math.random() * 64) / 100 * viewSize().w) + 'px';
+    ($('#app') || document.body).appendChild(d);
     setTimeout(() => d.remove(), 1700);
   }
 
