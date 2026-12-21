@@ -9,6 +9,7 @@ const $ = (s, r = document) => r.querySelector(s);
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 export const fmtTime = (t) => { if (t == null) return '—'; const m = Math.floor(t / 60), s = t - m * 60; return `${m}:${s.toFixed(2).padStart(5, '0')}`; };
 const stars = (n) => '★'.repeat(n) + '☆'.repeat(5 - n);
+const fmtDate = (ts) => { if (!ts) return '—'; const d = new Date(ts); return `${d.getFullYear()}.${String(d.getMonth() + 1).padStart(2, '0')}.${String(d.getDate()).padStart(2, '0')}`; };
 
 function mapPreview(m) {
   const s = m.theme.sky;
@@ -20,8 +21,10 @@ export class UI {
   constructor(app) {
     this.app = app;
     this.el = {};
-    for (const n of ['title', 'solo', 'custom', 'online', 'lobby', 'results', 'settings', 'auth', 'account', 'shop']) this.el[n] = $('#s-' + n);
+    for (const n of ['title', 'solo', 'custom', 'online', 'lobby', 'results', 'settings', 'auth', 'account', 'shop', 'leaderboard', 'admin']) this.el[n] = $('#s-' + n);
     this.current = null;
+    this.lb = { map: null, mode: 'times', data: null, loading: false, error: '' };
+    this.adminData = { accounts: null, coupons: null, loading: false, error: '' };
     // 버튼 클릭음
     document.addEventListener('click', (e) => {
       if (e.target.closest('.btn, .chip, .tabs button, .slot, .skin, .map-card, .seg button, .toggle, .icon-btn')) this.app.audio.click();
@@ -84,6 +87,22 @@ export class UI {
       case 'key-slot': this.startRebind(d.a, +d.i, el); break;
       case 'touch-edit': app.editTouchLayout(); break;
       case 'key-reset': app.resetKeys(); this.render_settings(); break;
+      // 🏆 글로벌 순위표
+      case 'lb-open': this.openLeaderboard(d.map); break;
+      case 'lb-map': this.lb.map = d.id; this.lb.data = null; this.loadLeaderboard(); this.render_leaderboard(); break;
+      case 'lb-mode': this.lb.mode = d.mode; this.render_leaderboard(); break;
+      case 'lb-refresh': this.loadLeaderboard(); break;
+      case 'lb-del': this.deleteRecord(d.name); break;
+      // 👑 관리자 패널
+      case 'admin-open': this.openAdmin(); break;
+      case 'admin-refresh': this.loadAdmin(); break;
+      case 'admin-coins': this.adminCoins(d.name, { delta: Number(d.delta) }); break;
+      case 'admin-unlock': this.adminUnlock(d.name); break;
+      case 'admin-delete': this.adminDelete(d.name); break;
+      case 'admin-coupon-create': this.createCoupon(); break;
+      case 'admin-coupon-del': this.deleteCoupon(d.code); break;
+      // 🎁 보상 코드
+      case 'redeem': this.redeemCode(); break;
       default: break;
     }
   }
@@ -114,7 +133,7 @@ export class UI {
 
   coinChip() {
     const u = this.app.account.user;
-    return u ? `<button class="chip" data-act="go" data-to="account">👤 <span class="nm">${esc(u.username)}</span> <span class="coin">🪙 ${u.coins.toLocaleString()}</span></button>`
+    return u ? `<button class="chip${u.admin ? ' admin' : ''}" data-act="go" data-to="account">${u.admin ? '👑' : '👤'} <span class="nm">${esc(u.username)}</span>${u.admin ? ' <span class="admin-b">관리자</span>' : ''} <span class="coin">🪙 ${u.coins.toLocaleString()}</span></button>`
       : `<button class="chip" data-act="auth-open">🔑 로그인 / 가입</button>`;
   }
   fsBtn() { return `<button class="icon-btn" data-act="fs" aria-label="전체 화면" title="전체 화면">⛶</button>`; }
@@ -122,6 +141,7 @@ export class UI {
   // ------------------------------------------------------------ 타이틀
   render_title() {
     const e = this.el.title;
+    const u = this.app.account.user;
     e.innerHTML = `
       <div class="corner">${this.coinChip()}${this.fsBtn()}</div>
       <div class="title-left">
@@ -129,8 +149,10 @@ export class UI {
         <div class="menu">
           <button class="btn primary big" data-act="go" data-to="solo"><span class="ico">⛷️</span><span>혼자 달리기<small>AI 9명과 레이스</small></span></button>
           <button class="btn" data-act="online-open"><span class="ico">🌐</span><span>온라인 레이스<small>방 만들기 · 대기실 · 준비</small></span></button>
+          <button class="btn" data-act="lb-open"><span class="ico">🏆</span><span>글로벌 순위표<small>13개 코스 최단 시간 · 최고 점수</small></span></button>
           <button class="btn" data-act="go" data-to="custom"><span class="ico">🎨</span><span>라이더 꾸미기<small>캐릭터 · 보드 스킨</small></span></button>
           <button class="btn" data-act="go" data-to="shop"><span class="ico">🛒</span><span>스킨 상점<small>코인으로 스킨 구매</small></span></button>
+          ${u?.admin ? '<button class="btn admin-btn" data-act="admin-open"><span class="ico">👑</span><span>관리자 패널<small>계정 관리 · 보상 코드 발급</small></span></button>' : ''}
           <button class="btn ghost" data-act="go" data-to="settings"><span class="ico">⚙️</span><span>설정</span></button>
         </div>
       </div>
@@ -246,15 +268,15 @@ export class UI {
   }
 
   // ------------------------------------------------------------ 결과
-  showResults(list, meId, mode, reward) {
-    this.resultsData = { list, meId, mode, reward };
+  showResults(list, meId, mode, reward, mapId) {
+    this.resultsData = { list, meId, mode, reward, mapId };
     this.app.hud.show(false);
     document.getElementById('touch').classList.add('hidden');
     this.show('results');
   }
   render_results() {
     if (!this.resultsData) return;
-    const { list, meId, mode, reward } = this.resultsData;
+    const { list, meId, mode, reward, mapId } = this.resultsData;
     const acc = this.app.account.user;
     const rwHtml = reward != null ? `<div class="res-reward">+${reward} 🪙 획득! (보유 ${acc?.coins?.toLocaleString() ?? ''})</div>`
       : acc ? '<div class="res-reward" id="res-rw">코인 정산 중…</div>'
@@ -269,6 +291,7 @@ export class UI {
         <div class="rt">${list.map((x) => `<div class="rr ${x.id === meId ? 'me' : ''}"><span class="pn">${x.place}</span><img src="${avatarURL(x.char, 68)}" alt=""><span>${esc(x.name)}${x.ai ? '<small>AI</small>' : ''}</span><span class="tm">${fmtTime(x.time)}</span><span class="sc">${x.score}점</span></div>`).join('')}</div>
         <div class="res-btns">
           ${mode === 'solo' ? '<button class="btn ghost" data-act="title">메뉴로</button><button class="btn go big" data-act="again">다시 달리기</button>' : '<button class="btn ghost" data-act="leave">방 나가기</button><button class="btn go big" data-act="again">대기실로</button>'}
+          <button class="btn" data-act="lb-open" ${mapId ? `data-map="${esc(mapId)}"` : ''}>🏆 순위표</button>
         </div>
       </div>`;
     this.bind(e);
@@ -305,14 +328,19 @@ export class UI {
     const e = this.el.account;
     e.innerHTML = `
       <div class="panel glass center-panel">
-        <h2>👤 ${esc(u.username)}</h2>
+        <h2>${u.admin ? '👑' : '👤'} ${esc(u.username)} ${u.admin ? '<span class="admin-b lg">관리자</span>' : ''}</h2>
         <div class="coin" style="font-size:1.5rem;font-weight:900">🪙 ${u.coins.toLocaleString()}</div>
+        ${u.admin ? '<div class="admin-strip"><span class="admin-badge">👑 관리자 계정</span><button class="btn" data-act="admin-open">👑 관리자 패널 열기</button></div>' : ''}
         <div class="stat-grid"><div class="stat"><b>${st.races || 0}</b><span>레이스</span></div><div class="stat"><b>${st.wins || 0}</b><span>우승</span></div><div class="stat"><b>${st.podiums || 0}</b><span>시상대</span></div><div class="stat"><b>${(st.totalScore || 0).toLocaleString()}</b><span>트릭 점수</span></div></div>
         <label class="f">코스별 최고 기록</label><div class="best">${best}</div>
-        <p class="hint">스킨·설정·키 배치는 계정에 자동 저장돼요. 어느 기기에서든 로그인하면 그대로 불러와요.</p>
-        <div class="row" style="margin-top:14px;flex-wrap:wrap"><button class="btn ghost" data-act="title">← 뒤로</button><button class="btn" data-act="go" data-to="shop">🛒 상점</button><button class="btn hot spacer" data-act="logout">로그아웃</button></div>
+        <label class="f" style="margin-top:16px">🎁 보상 코드</label>
+        <div class="row redeem-row"><input class="txt" id="redeem-in" maxlength="20" placeholder="코드를 입력하세요" autocomplete="off" autocapitalize="characters" spellcheck="false"><button class="btn go" data-act="redeem">받기</button></div>
+        <p class="hint">보상 코드를 입력하면 코인이 바로 지급돼요. 스킨·설정·키 배치는 계정에 자동 저장돼요.</p>
+        <div class="row" style="margin-top:14px;flex-wrap:wrap"><button class="btn ghost" data-act="title">← 뒤로</button><button class="btn" data-act="lb-open">🏆 순위표</button><button class="btn" data-act="go" data-to="shop">🛒 상점</button><button class="btn hot spacer" data-act="logout">로그아웃</button></div>
       </div>`;
     this.bind(e);
+    const ri = $('#redeem-in', e);
+    if (ri) ri.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') this.redeemCode(); });
   }
 
   // ------------------------------------------------------------ 상점
@@ -344,8 +372,202 @@ export class UI {
         <div class="tabs"><button class="${tab === 'char' ? 'sel' : ''}" data-act="shop-tab" data-tab="char">캐릭터</button><button class="${tab === 'board' ? 'sel' : ''}" data-act="shop-tab" data-tab="board">보드</button></div>
         <div class="shop-grid">${cards}</div>
         <div class="shop-foot">${foot}<button class="btn ghost" data-act="title">← 뒤로</button></div>
+        ${u ? '<div class="row redeem-row shop-redeem"><span class="redeem-lbl">🎁 보상 코드</span><input class="txt" id="shop-redeem-in" maxlength="20" placeholder="코드를 입력하세요" autocomplete="off" autocapitalize="characters" spellcheck="false"><button class="btn go" data-act="redeem">받기</button></div>' : ''}
       </div>`;
     this.bind(e);
+    const sri = $('#shop-redeem-in', e);
+    if (sri) sri.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') this.redeemCode(); });
+  }
+
+  // ------------------------------------------------------------ 글로벌 순위표
+  openLeaderboard(mapId) {
+    const lb = this.lb;
+    if (!lb.map || !MAPS.some((m) => m.id === lb.map)) lb.map = this.app.soloCfg.map || MAPS[0].id;
+    if (mapId && MAPS.some((m) => m.id === mapId)) lb.map = mapId;
+    if (lb.data && lb.data.map !== lb.map) lb.data = null;
+    this.show('leaderboard');
+    this.loadLeaderboard();
+  }
+  async loadLeaderboard() {
+    const lb = this.lb, map = lb.map;
+    lb.loading = true; lb.error = '';
+    try {
+      const data = await this.app.account.leaderboard(map);
+      if (lb.map !== map) return;
+      lb.data = data;
+    } catch (e) { lb.error = e.message || '순위표를 불러오지 못했어요.'; }
+    lb.loading = false;
+    if (this.current === 'leaderboard') this.render_leaderboard();
+  }
+  async deleteRecord(username) {
+    if (!this.app.account.user?.admin) return;
+    try {
+      await this.app.account.adminResetRecord(username, this.lb.map);
+      this.toast(`${username}님의 ${mapById(this.lb.map).name} 기록을 삭제했어요`);
+    } catch (e) { this.toast(e.message, true); }
+    this.loadLeaderboard();
+  }
+  render_leaderboard() {
+    const e = this.el.leaderboard, lb = this.lb;
+    const map = mapById(lb.map);
+    const u = this.app.account.user;
+    const admin = !!u?.admin;
+    const data = lb.data && lb.data.map === lb.map ? lb.data : null;
+    const rows = data ? (lb.mode === 'scores' ? data.scores : data.times) : [];
+    const val = (r) => (lb.mode === 'scores' ? `${Number(r.score).toLocaleString()}점` : fmtTime(r.time));
+    let listHtml;
+    if (!data && lb.error) listHtml = `<div class="lb-empty">${esc(lb.error)}</div>`;
+    else if (!data) listHtml = '<div class="lb-empty">불러오는 중…</div>';
+    else if (!rows.length) listHtml = '<div class="lb-empty">아직 기록이 없어요. 첫 번째 기록의 주인공이 되어 보세요! ⛷️</div>';
+    else listHtml = rows.map((r, i) => {
+      const mine = !!u && r.username.toLowerCase() === u.username.toLowerCase();
+      const medal = ['🥇', '🥈', '🥉'][i] || String(i + 1);
+      return `<div class="lb-row ${mine ? 'me' : ''}">
+        <span class="lb-rank">${medal}</span>
+        <span class="lb-name">${esc(r.username)}${mine ? ' <small class="me-tag">나</small>' : ''}</span>
+        <span class="lb-val">${val(r)}</span>
+        ${admin ? `<button class="lb-del" data-act="lb-del" data-name="${esc(r.username)}" title="기록 삭제" aria-label="${esc(r.username)} 기록 삭제">🗑️</button>` : ''}
+      </div>`;
+    }).join('');
+    e.innerHTML = `
+      <div class="panel glass lb-panel">
+        <div class="lb-head">
+          <div><h2>🏆 글로벌 순위표</h2><div class="sub"><b>${map.name}</b> · ${map.en} <span class="stars">${stars(map.stars)}</span></div></div>
+          <div class="row"><button class="btn ghost" data-act="lb-refresh">🔄 새로고침</button><button class="btn ghost" data-act="title">← 뒤로</button></div>
+        </div>
+        <div class="lb-controls">
+          <div class="lb-maps">${MAPS.map((m) => `<button class="lb-map ${m.id === lb.map ? 'sel' : ''}" data-act="lb-map" data-id="${m.id}">${m.name}</button>`).join('')}</div>
+          <div class="seg">
+            <button class="${lb.mode === 'times' ? 'sel' : ''}" data-act="lb-mode" data-mode="times">⏱️ 최단 시간</button>
+            <button class="${lb.mode === 'scores' ? 'sel' : ''}" data-act="lb-mode" data-mode="scores">⚡ 최고 점수</button>
+          </div>
+        </div>
+        <div class="lb-list">${listHtml}</div>
+        <p class="hint">레이스를 완주하면 코스별 최단 시간과 최고 트릭 점수가 자동으로 기록돼요. TOP 10까지 보여요.${admin ? ' 관리자는 각 행의 🗑️로 기록을 지울 수 있어요.' : ''}</p>
+      </div>`;
+    this.bind(e);
+  }
+
+  // ------------------------------------------------------------ 👑 관리자 패널
+  openAdmin() {
+    if (!this.app.account.user?.admin) { this.toast('관리자만 들어갈 수 있어요', true); return; }
+    this.show('admin');
+    this.loadAdmin();
+  }
+  async loadAdmin() {
+    const st = this.adminData;
+    if (!this.app.account.user?.admin) { this.toast('관리자만 들어갈 수 있어요', true); this.show('title'); return; }
+    st.loading = true; st.error = '';
+    if (this.current === 'admin') this.render_admin();
+    try {
+      const [a, c] = await Promise.all([this.app.account.adminAccounts(), this.app.account.adminCoupons()]);
+      st.accounts = a.accounts; st.coupons = c.coupons;
+    } catch (e) { st.error = e.message || '불러오지 못했어요.'; }
+    st.loading = false;
+    if (this.current === 'admin') this.render_admin();
+  }
+  async adminCoins(name, payload) {
+    try {
+      const j = await this.app.account.adminCoins(name, payload);
+      this.toast(`${name} → 🪙 ${j.account.coins.toLocaleString()}`);
+      await this.app.account.refresh();
+    } catch (e) { this.toast(e.message, true); }
+    this.loadAdmin();
+  }
+  async adminUnlock(name) {
+    try { await this.app.account.adminUnlockAll(name); this.toast(`${name}님의 스킨을 전부 해금했어요! 🎨`); }
+    catch (e) { this.toast(e.message, true); }
+    this.loadAdmin();
+  }
+  async adminDelete(name) {
+    if (!confirm(`${name} 계정을 정말 삭제할까요? 되돌릴 수 없어요.`)) return;
+    try { await this.app.account.adminDelete(name); this.toast(`${name} 계정을 삭제했어요`); }
+    catch (e) { this.toast(e.message, true); }
+    this.loadAdmin();
+  }
+  async createCoupon() {
+    const code = ($('#cp-code')?.value || '').trim();
+    const coins = Number($('#cp-coins')?.value);
+    const maxRaw = ($('#cp-max')?.value || '').trim();
+    if (code.length < 2) return this.toast('코드명을 2~20자로 입력해 주세요', true);
+    if (!Number.isInteger(coins) || coins < 1) return this.toast('코인은 1 이상의 숫자로 입력해 주세요', true);
+    const maxUses = maxRaw === '' ? 0 : Number(maxRaw);
+    if (!Number.isInteger(maxUses) || maxUses < 0) return this.toast('최대 인원은 0(무제한) 또는 숫자로 입력해 주세요', true);
+    try {
+      const j = await this.app.account.adminCreateCoupon({ code, coins, maxUses });
+      this.toast(`🎁 ${j.coupon.code} 발급 완료! (🪙 ${j.coupon.coins.toLocaleString()} · ${j.coupon.maxUses ? j.coupon.maxUses + '명 선착순' : '무제한'})`);
+    } catch (e) { this.toast(e.message, true); }
+    this.loadAdmin();
+  }
+  async deleteCoupon(code) {
+    if (!confirm(`보상 코드 ${code}를 삭제할까요?`)) return;
+    try { await this.app.account.adminDeleteCoupon(code); this.toast(`${code} 코드를 삭제했어요`); }
+    catch (e) { this.toast(e.message, true); }
+    this.loadAdmin();
+  }
+  async redeemCode() {
+    const inp = this.current === 'shop' ? $('#shop-redeem-in') : $('#redeem-in');
+    const code = (inp?.value || '').trim();
+    if (!code) return this.toast('코드를 입력해 주세요', true);
+    try { await this.app.redeemCode(code); if (inp) inp.value = ''; }
+    catch (e) { this.toast(e.message, true); }
+  }
+  render_admin() {
+    const e = this.el.admin, st = this.adminData;
+    const accs = st.accounts, coupons = st.coupons;
+    const num = (x) => (x == null ? '…' : Number(x).toLocaleString());
+    let body;
+    if (st.error && !accs) body = `<div class="lb-empty">${esc(st.error)}</div>`;
+    else if (!accs) body = '<div class="lb-empty">불러오는 중…</div>';
+    else if (!accs.length) body = '<div class="lb-empty">계정이 없어요</div>';
+    else body = accs.map((a) => `
+      <div class="ad-row ${a.admin ? 'admin' : ''}">
+        <div class="ad-main">
+          <b>${a.admin ? '👑 ' : ''}${esc(a.username)}</b>${a.admin ? ' <span class="admin-b">관리자</span>' : ''}
+          <span class="sub"> · 가입 ${fmtDate(a.createdAt)}</span>
+          <div class="ad-meta"><span class="coin">🪙 ${num(a.coins)}</span><span>🎨 스킨 ${a.skinCount}개</span><span>⛷️ ${a.stats.races}판 · 🥇 ${a.stats.wins}승 · 🏅 ${a.stats.podiums}회</span><span>⚡ ${num(a.stats.totalScore)}점</span></div>
+        </div>
+        <div class="ad-btns">
+          <button class="btn tiny" data-act="admin-coins" data-name="${esc(a.username)}" data-delta="1000">+1,000</button>
+          <button class="btn tiny" data-act="admin-coins" data-name="${esc(a.username)}" data-delta="10000">+10,000</button>
+          <button class="btn tiny ghost" data-act="admin-coins" data-name="${esc(a.username)}" data-delta="-1000">-1,000</button>
+          <button class="btn tiny primary" data-act="admin-unlock" data-name="${esc(a.username)}">스킨 전체 해금</button>
+          ${a.admin ? '<span class="sub ad-prot">관리자 계정은 삭제 불가</span>' : `<button class="btn tiny hot" data-act="admin-delete" data-name="${esc(a.username)}">계정 삭제</button>`}
+        </div>
+      </div>`).join('');
+    let cpList;
+    if (!coupons) cpList = '<div class="lb-empty">불러오는 중…</div>';
+    else if (!coupons.length) cpList = '<div class="lb-empty">아직 발급한 보상 코드가 없어요</div>';
+    else cpList = coupons.map((c) => `
+      <div class="cp-row">
+        <span class="cp-code">🎁 ${esc(c.code)}</span>
+        <span class="cp-coin">🪙 ${num(c.coins)}</span>
+        <span class="cp-uses">${c.usedCount} / ${c.maxUses ? c.maxUses + '명' : '무제한'}</span>
+        <span class="cp-used" title="${esc(c.usedBy.join(', '))}">${c.usedBy.length ? '사용: ' + esc(c.usedBy.join(', ')) : '사용자 없음'}</span>
+        <span class="sub cp-date">${fmtDate(c.createdAt)}</span>
+        <button class="btn tiny hot" data-act="admin-coupon-del" data-code="${esc(c.code)}">삭제</button>
+      </div>`).join('');
+    e.innerHTML = `
+      <div class="panel glass admin-panel">
+        <div class="lb-head">
+          <div><h2>👑 관리자 패널</h2><div class="sub">계정 관리 · 코인 지급 · 스킨 해금 · 보상 코드 발급${st.loading ? ' · 불러오는 중…' : ''}</div></div>
+          <div class="row"><button class="btn ghost" data-act="admin-refresh">🔄 새로고침</button><button class="btn ghost" data-act="title">← 타이틀로</button></div>
+        </div>
+        ${st.error ? `<div class="ferr">${esc(st.error)}</div>` : ''}
+        <div class="ad-sec">👥 전체 계정 <span class="sub">${accs ? accs.length : '…'}개</span></div>
+        <div class="ad-list">${body}</div>
+        <div class="ad-sec">🎁 보상 코드 발급</div>
+        <div class="coupon-form">
+          <input class="txt" id="cp-code" maxlength="20" placeholder="코드명 (예: WELCOME2026)" autocomplete="off" autocapitalize="characters" spellcheck="false">
+          <input class="txt" id="cp-coins" type="number" min="1" step="1" placeholder="코인 (예: 1000)">
+          <input class="txt" id="cp-max" type="number" min="0" step="1" placeholder="최대 인원 (0=무제한)">
+          <button class="btn primary" data-act="admin-coupon-create">발급하기</button>
+        </div>
+        <p class="hint">코드는 영문/숫자/_/- 2~20자 (대소문자 구분 없이 대문자로 저장). 최대 인원 0 또는 비우면 무제한, 숫자를 넣으면 선착순 그 인원까지 사용할 수 있어요. 유저는 계정 화면의 🎁 보상 코드에서 입력해요.</p>
+        <div class="cp-list">${cpList}</div>
+      </div>`;
+    this.bind(e);
+    ['cp-code', 'cp-coins', 'cp-max'].forEach((id) => $('#' + id, e)?.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') this.createCoupon(); }));
   }
 
   // ------------------------------------------------------------ 설정

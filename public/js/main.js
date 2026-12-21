@@ -114,6 +114,13 @@ class App {
 
   // 상점
   previewSkin(kind, id) { this.preview = { [kind]: id }; this.showroomRider(); }
+  // 🎁 보상 코드 사용
+  async redeemCode(code) {
+    const j = await this.account.redeem(code);
+    this.audio.ready?.();
+    this.ui.toast(`🎁 ${Number(j.rewardCoins).toLocaleString()} 🪙 받았어요!`);
+    return j;
+  }
   async buySkin(kind, id) {
     try {
       await this.account.buy(kind, id);
@@ -301,7 +308,7 @@ class App {
   }
 
   async soloDone(list) {
-    this.ui.showResults(list, 'me', 'solo');
+    this.ui.showResults(list, 'me', 'solo', undefined, this.soloCfg.map);
     const me = list.find((x) => x.id === 'me');
     if (!this.account.user) return;
     if (me?.time == null) { this.ui.setReward(0); return; }
@@ -368,7 +375,7 @@ class App {
       $('#pause').classList.add('hidden');
       const rw = m.rewards?.[this.room?.you];
       if (rw && this.account.user) { this.account.user.coins = rw.coins; this.account.refresh(); }
-      this.ui.showResults(m.list, this.room?.you, 'online', rw ? rw.reward : null);
+      this.ui.showResults(m.list, this.room?.you, 'online', rw ? rw.reward : null, this.room?.settings?.map || this.soloCfg.map);
     });
     n.on('close', () => {
       n.authed = false;

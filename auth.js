@@ -1,9 +1,9 @@
-// 자체 계정 시스템: 회원가입/로그인(scrypt 해시 + 서명 토큰), 설정/키/장착 저장, 상점 구매, 레이스 보상
+// 자체 계정 시스템: 회원가입/로그인(scrypt 해시 + 서명 토큰), 설정/키/장착 저장, 상점 구매, 레이스 보상, 관리자, 리더보드, 보상 코드
 import crypto from 'crypto';
 import { promisify } from 'util';
 import express from 'express';
 import { MAP_IDS, DIFFICULTIES } from './shared/maps.js';
-import { skinById, isFree, GEAR_IDS, FREE_CHARS, FREE_BOARDS, STARTING_COINS } from './shared/skins.js';
+import { skinById, isFree, CHAR_IDS, BOARD_IDS, GEAR_IDS, FREE_CHARS, FREE_BOARDS, STARTING_COINS } from './shared/skins.js';
 import { sanitizeKeys } from './shared/keys.js';
 import { sanitizeTouch } from './shared/touch.js';
 import { computeReward, minPlausibleTime, MAX_SCORE } from './shared/rewards.js';
@@ -12,10 +12,13 @@ const scrypt = promisify(crypto.scrypt);
 const DIFF_IDS = DIFFICULTIES.map((d) => d.id);
 const TOKEN_TTL = 30 * 24 * 3600 * 1000;
 const NAME_RE = /^[A-Za-z0-9가-힣_-]{2,12}$/;
+const COUPON_RE = /^[A-Z0-9_-]{2,20}$/;
 const SETTING_VALUES = { quality: ['auto', 'high', 'medium', 'low'], showFps: ['on', 'off'], music: ['on', 'off'], sound: ['on', 'off'], autoFs: ['on', 'off'] };
 
 export function createAuth({ store, secret }) {
-  const key = (name) => name.toLowerCase();
+  const key = (name) => String(name ?? '').trim().toLowerCase();
+  const ADMIN_NAME = (process.env.ADMIN_NAME || '패이드').toLowerCase();
+  const isAdmin = (a) => !!a && key(a.username) === ADMIN_NAME;
 
   // ---------------------------------------------------------- 토큰
   const b64 = (buf) => Buffer.from(buf).toString('base64url');
@@ -44,12 +47,30 @@ export function createAuth({ store, secret }) {
   }
   function publicUser(a) {
     return {
-      username: a.username, coins: a.coins,
+      username: a.username, coins: a.coins, admin: isAdmin(a),
       owned: { chars: [...new Set([...FREE_CHARS, ...a.owned.chars])], boards: [...new Set([...FREE_BOARDS, ...a.owned.boards])] },
       equipped: a.equipped, settings: a.settings, keys: a.keys, touch: sanitizeTouch(a.touch), stats: a.stats,
     };
   }
   const save = (a) => store.put(key(a.username), a);
+
+  // 관리자 패널용 계정 요약
+  function adminAccount(a) {
+    const chars = [...new Set([...FREE_CHARS, ...a.owned.chars])];
+    const boards = [...new Set([...FREE_BOARDS, ...a.owned.boards])];
+    const st = a.stats || {};
+    return {
+      username: a.username, coins: a.coins, admin: isAdmin(a), createdAt: a.createdAt || 0,
+      skinCount: chars.length + boards.length, owned: { chars, boards },
+      stats: {
+        races: st.races || 0, wins: st.wins || 0, podiums: st.podiums || 0, totalScore: st.totalScore || 0,
+        bestTimes: st.bestTimes || {}, bestScores: st.bestScores || {},
+      },
+    };
+  }
+  function listAccounts() {
+    return store.values().map(adminAccount).sort((x, y) => x.createdAt - y.createdAt);
+  }
 
   function validName(n) { return typeof n === 'string' && NAME_RE.test(n); }
   function validPass(p) { return typeof p === 'string' && p.length >= 6 && p.length <= 64; }
@@ -67,15 +88,44 @@ export function createAuth({ store, secret }) {
     const reward = computeReward(r);
     a.coins += reward;
     const st = a.stats;
+    if (!st.bestTimes || typeof st.bestTimes !== 'object') st.bestTimes = {};      // 옛 계정 안전 초기화
+    if (!st.bestScores || typeof st.bestScores !== 'object') st.bestScores = {};
     st.races++;
     if (r.finished) {
       if (r.place === 1) st.wins++;
       if (r.place <= 3) st.podiums++;
-      st.totalScore += Math.max(0, r.score | 0);
+      const sc = Math.max(0, r.score | 0);
+      st.totalScore += sc;
       if (r.time > 0 && (!st.bestTimes[r.mapId] || r.time < st.bestTimes[r.mapId])) st.bestTimes[r.mapId] = Math.round(r.time * 100) / 100;
+      if (sc > 0 && (!st.bestScores[r.mapId] || sc > st.bestScores[r.mapId])) st.bestScores[r.mapId] = sc;
     }
     save(a);
     return { reward, coins: a.coins };
+  }
+
+  // ---------------------------------------------------------- 리더보드
+  function leaderboard(mapId) {
+    const times = [], scores = [];
+    for (const a of store.values()) {
+      const st = a.stats || {};
+      const t = st.bestTimes?.[mapId];
+      if (typeof t === 'number' && t > 0) times.push({ username: a.username, time: Math.round(t * 100) / 100 });
+      const s = st.bestScores?.[mapId];
+      if (typeof s === 'number' && s > 0) scores.push({ username: a.username, score: Math.floor(s) });
+    }
+    times.sort((x, y) => x.time - y.time || x.username.localeCompare(y.username));
+    scores.sort((x, y) => y.score - x.score || x.username.localeCompare(y.username));
+    return { times: times.slice(0, 10), scores: scores.slice(0, 10) };
+  }
+
+  // ---------------------------------------------------------- 쿠폰(보상 코드) 헬퍼
+  const normCode = (c) => String(c ?? '').trim().toUpperCase();
+  const couponView = (c) => ({
+    code: c.code, coins: c.coins, maxUses: c.maxUses || 0, usedCount: (c.usedBy || []).length,
+    usedBy: [...(c.usedBy || [])], createdAt: c.createdAt || 0, createdBy: c.createdBy || '',
+  });
+  function listCoupons() {
+    return store.couponValues().map(couponView).sort((x, y) => y.createdAt - x.createdAt);
   }
 
   // ---------------------------------------------------------- 속도 제한
@@ -100,6 +150,10 @@ export function createAuth({ store, secret }) {
     req.acct = getAccount(k);
     next();
   };
+  const adminOnly = (req, res, next) => {
+    if (!isAdmin(req.acct)) return res.status(403).json({ error: '관리자만 사용할 수 있어요.' });
+    next();
+  };
 
   router.post('/register', async (req, res) => {
     try {
@@ -116,7 +170,7 @@ export function createAuth({ store, secret }) {
         owned: { chars: [], boards: [] },
         equipped: { char: FREE_CHARS[0], board: FREE_BOARDS[0], gear: 'board' },
         settings: {}, keys: sanitizeKeys(null),
-        stats: { races: 0, wins: 0, podiums: 0, totalScore: 0, bestTimes: {} },
+        stats: { races: 0, wins: 0, podiums: 0, totalScore: 0, bestTimes: {}, bestScores: {} },
       };
       save(a);
       res.json({ token: makeToken(k), user: publicUser(a) });
@@ -128,7 +182,7 @@ export function createAuth({ store, secret }) {
       if (limited('login', req.ip, 20, 600e3)) return res.status(429).json({ error: '로그인 시도가 너무 많아요. 10분 뒤에 다시 해 주세요.' });
       const { username, password } = req.body || {};
       if (typeof username !== 'string' || typeof password !== 'string') return res.status(400).json({ error: '닉네임과 비밀번호를 입력해 주세요.' });
-      const k = key(username.trim());
+      const k = key(username);
       const f = failed.get(k);
       if (f && f.reset > Date.now() && f.n >= 8) return res.status(429).json({ error: '이 계정은 잠시 잠겼어요. 10분 뒤에 다시 해 주세요.' });
       const a = getAccount(k);
@@ -194,5 +248,114 @@ export function createAuth({ store, secret }) {
     res.json({ reward: r.reward, user: publicUser(a) });
   });
 
-  return { router, makeToken, verifyToken, getAccount, publicUser, ownsSkin, grantRace, key };
+  // ---------------------------------------------------------- 글로벌 리더보드 (공개)
+  router.get('/leaderboard', (req, res) => {
+    const mapId = String(req.query.map || '');
+    if (!MAP_IDS.includes(mapId)) return res.status(400).json({ error: '없는 코스예요.' });
+    res.json({ map: mapId, bestTimesUpdatedAt: Date.now(), ...leaderboard(mapId) });
+  });
+
+  // ---------------------------------------------------------- 보상 코드 사용
+  router.post('/redeem', authed, (req, res) => {
+    const a = req.acct;
+    const code = normCode(req.body?.code);
+    if (!COUPON_RE.test(code)) return res.status(400).json({ error: '코드는 2~20자의 영문/숫자/_/- 만 쓸 수 있어요.' });
+    const c = store.couponGet(code);
+    if (!c) return res.status(404).json({ error: '없는 코드예요. 코드를 다시 확인해 주세요.' });
+    const k = key(a.username);
+    const usedBy = Array.isArray(c.usedBy) ? c.usedBy : (c.usedBy = []);
+    if (usedBy.includes(k)) return res.status(409).json({ error: '이미 사용한 코드예요.' });
+    if (c.maxUses > 0 && usedBy.length >= c.maxUses) return res.status(410).json({ error: '코드를 다 써 버렸어요. (선착순 마감)' });
+    usedBy.push(k);
+    a.coins += c.coins;
+    save(a);
+    store.couponPut(code, c);
+    res.json({ rewardCoins: c.coins, user: publicUser(a) });
+  });
+
+  // ---------------------------------------------------------- 관리자 전용
+  const admin = express.Router();
+  admin.use(authed, adminOnly);
+
+  admin.get('/accounts', (_req, res) => res.json({ accounts: listAccounts() }));
+
+  admin.post('/coins', (req, res) => {
+    const b = req.body || {};
+    const target = getAccount(key(b.username));
+    if (!target) return res.status(404).json({ error: '없는 계정이에요.' });
+    if (b.coins !== undefined && b.coins !== null) {
+      const v = Number(b.coins);
+      if (!Number.isFinite(v)) return res.status(400).json({ error: '코인 값이 올바르지 않아요.' });
+      target.coins = Math.max(0, Math.round(v));
+    } else {
+      const d = Number(b.delta);
+      if (!Number.isFinite(d) || d === 0) return res.status(400).json({ error: 'delta 값이 올바르지 않아요.' });
+      target.coins = Math.max(0, target.coins + Math.round(d));
+    }
+    save(target);
+    res.json({ account: adminAccount(target) });
+  });
+
+  admin.post('/unlock-all', (req, res) => {
+    const target = getAccount(key(req.body?.username));
+    if (!target) return res.status(404).json({ error: '없는 계정이에요.' });
+    target.owned.chars = [...new Set([...target.owned.chars, ...CHAR_IDS])];
+    target.owned.boards = [...new Set([...target.owned.boards, ...BOARD_IDS])];
+    save(target);
+    res.json({ account: adminAccount(target) });
+  });
+
+  admin.post('/delete', (req, res) => {
+    const k = key(req.body?.username);
+    const target = getAccount(k);
+    if (!target) return res.status(404).json({ error: '없는 계정이에요.' });
+    if (isAdmin(target)) return res.status(400).json({ error: '관리자 계정은 삭제할 수 없어요.' });
+    store.del(k);
+    res.json({ ok: true });
+  });
+
+  admin.post('/reset-record', (req, res) => {
+    const b = req.body || {};
+    const target = getAccount(key(b.username));
+    if (!target) return res.status(404).json({ error: '없는 계정이에요.' });
+    const mapId = b.mapId || b.map;
+    if (!MAP_IDS.includes(mapId)) return res.status(400).json({ error: '없는 코스예요.' });
+    const st = target.stats || (target.stats = {});
+    if (!st.bestTimes || typeof st.bestTimes !== 'object') st.bestTimes = {};
+    if (!st.bestScores || typeof st.bestScores !== 'object') st.bestScores = {};
+    delete st.bestTimes[mapId];
+    delete st.bestScores[mapId];
+    save(target);
+    res.json({ account: adminAccount(target) });
+  });
+
+  // 보상 코드 발급/목록/삭제
+  admin.post('/coupons', (req, res) => {
+    const b = req.body || {};
+    const code = normCode(b.code);
+    if (!COUPON_RE.test(code)) return res.status(400).json({ error: '코드는 2~20자의 영문/숫자/_/- 만 쓸 수 있어요.' });
+    const coins = Number(b.coins);
+    if (!Number.isInteger(coins) || coins < 1 || coins > 100000000) return res.status(400).json({ error: '코인은 1 이상의 정수여야 해요.' });
+    let maxUses = b.maxUses === undefined || b.maxUses === null || b.maxUses === '' ? 0 : Number(b.maxUses);
+    if (!Number.isInteger(maxUses) || maxUses < 0 || maxUses > 1000000) return res.status(400).json({ error: '최대 인원은 0(무제한) 또는 양의 정수여야 해요.' });
+    if (store.couponGet(code)) return res.status(409).json({ error: '이미 있는 코드예요.' });
+    const c = { code, coins, maxUses, usedBy: [], createdAt: Date.now(), createdBy: req.acct.username };
+    store.couponPut(code, c);
+    res.json({ coupon: couponView(c) });
+  });
+
+  admin.get('/coupons', (_req, res) => res.json({ coupons: listCoupons() }));
+
+  const deleteCoupon = (req, res) => {
+    const code = normCode(req.params?.code || req.body?.code);
+    if (!COUPON_RE.test(code)) return res.status(400).json({ error: '코드가 올바르지 않아요.' });
+    if (!store.couponDel(code)) return res.status(404).json({ error: '없는 코드예요.' });
+    res.json({ ok: true });
+  };
+  admin.delete('/coupons/:code', deleteCoupon);
+  admin.post('/coupons/delete', deleteCoupon);
+
+  router.use('/admin', admin);
+
+  return { router, makeToken, verifyToken, getAccount, publicUser, ownsSkin, grantRace, key, isAdmin, listAccounts, leaderboard };
 }

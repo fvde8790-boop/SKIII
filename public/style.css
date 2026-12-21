@@ -345,3 +345,71 @@ label.f { display: block; font-size: .8rem; font-weight: 800; letter-spacing: .0
 #touch-edit label { display: flex; align-items: center; gap: 8px; }
 #touch-edit input[type=range] { width: 110px; accent-color: var(--aqua); }
 #touch-edit .btn { padding: .5em 1.1em; font-size: .95rem; }
+
+
+/* ================= 👑 관리자 · 🏆 글로벌 순위표 · 🎁 보상 코드 ================= */
+.admin-b { display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 999px; font-size: .68rem; font-weight: 900; letter-spacing: .02em; background: linear-gradient(180deg, #ffe27a, #ffb300); color: #3a2400; vertical-align: middle; }
+.admin-b.lg { font-size: .8rem; padding: 4px 10px; margin-left: 6px; }
+.chip.admin { border-color: rgba(255,210,63,.75); box-shadow: 0 0 0 2px rgba(255,210,63,.18); }
+.admin-btn { background: linear-gradient(180deg, #ffe27a, #ffb300) !important; box-shadow: 0 5px 0 #b57400, 0 10px 24px rgba(120,70,0,.4) !important; color: #2e1d00 !important; }
+.admin-strip { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 6px 0 10px; }
+.admin-badge { padding: 6px 12px; border-radius: 999px; background: linear-gradient(180deg, #ffe27a, #ffb300); color: #3a2400; font-weight: 900; font-size: .85rem; }
+.admin-strip .btn { padding: .55em 1.1em; font-size: .95rem; }
+
+.redeem-row { margin-top: 4px; }
+.redeem-row .txt { flex: 1; text-transform: uppercase; padding: .65em .9em; }
+.redeem-row .btn { flex: 0 0 auto; padding: .7em 1.3em; }
+.shop-redeem { margin-top: 10px; padding-top: 10px; border-top: 1px dashed rgba(255,255,255,.18); }
+.redeem-lbl { font-size: .82rem; font-weight: 900; white-space: nowrap; opacity: .9; }
+
+/* 리더보드 */
+#s-leaderboard, #s-admin { align-items: center; justify-content: center; overflow: auto; }
+.lb-panel, .admin-panel { width: min(760px, 100%); max-height: 100%; display: flex; flex-direction: column; min-height: 0; }
+.lb-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 10px; }
+.lb-head h2 { margin-bottom: 4px; }
+.lb-controls { display: flex; flex-direction: column; gap: 10px; margin-bottom: 10px; }
+.lb-maps { display: flex; flex-wrap: wrap; gap: 6px; }
+.lb-map { padding: .45em .8em; border-radius: 999px; font-weight: 800; font-size: .82rem; background: rgba(8,16,40,.5); border: 1px solid rgba(255,255,255,.22); opacity: .8; }
+.lb-map:hover { border-color: var(--aqua); opacity: 1; }
+.lb-map.sel { background: linear-gradient(180deg, #7af0ff, #2ec4ff); color: #04243a; border-color: transparent; opacity: 1; box-shadow: 0 2px 0 #1581b8; }
+.lb-list { overflow: auto; min-height: 0; display: flex; flex-direction: column; gap: 6px; padding-right: 2px; }
+.lb-row { display: flex; align-items: center; gap: 10px; padding: 10px 14px; border-radius: 14px; background: rgba(8,16,40,.5); border: 1px solid rgba(255,255,255,.14); font-weight: 800; }
+.lb-row.me { border-color: var(--sun); background: rgba(255,210,63,.14); }
+.lb-rank { width: 2.2em; text-align: center; font-size: 1.05rem; font-weight: 900; }
+.lb-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.me-tag { font-size: .68rem; color: #3a2400; background: var(--sun); border-radius: 999px; padding: 1px 7px; margin-left: 4px; }
+.lb-val { font-variant-numeric: tabular-nums; color: var(--aqua); font-weight: 900; }
+.lb-row.me .lb-val { color: var(--sun); }
+.lb-del { background: rgba(255,92,122,.25); border: 1px solid rgba(255,92,122,.6); border-radius: 10px; padding: 4px 8px; font-size: .9rem; }
+.lb-empty { padding: 22px 12px; text-align: center; opacity: .75; font-weight: 700; font-size: .92rem; border-radius: 14px; background: rgba(8,16,40,.35); border: 1px dashed rgba(255,255,255,.22); }
+
+/* 관리자 */
+.ad-sec { font-family: var(--display); font-size: 1.1rem; letter-spacing: .03em; color: var(--sun); margin: 16px 0 8px; }
+.ad-list, .cp-list { display: flex; flex-direction: column; gap: 6px; overflow: auto; }
+.ad-list { max-height: 34vh; min-height: 0; }
+.cp-list { max-height: 22vh; min-height: 0; margin-top: 8px; }
+.ad-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding: 10px 12px; border-radius: 14px; background: rgba(8,16,40,.5); border: 1px solid rgba(255,255,255,.14); }
+.ad-row.admin { border-color: rgba(255,210,63,.65); background: rgba(255,210,63,.1); }
+.ad-main { min-width: 200px; flex: 1; }
+.ad-meta { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: .8rem; font-weight: 700; opacity: .9; margin-top: 3px; }
+.ad-btns { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+.ad-prot { font-size: .72rem; opacity: .7; }
+.btn.tiny { padding: .45em .75em; font-size: .8rem; border-radius: 10px; box-shadow: 0 3px 0 #7fb6d8; }
+.btn.tiny.ghost { box-shadow: 0 3px 0 rgba(0,0,0,.22); }
+.btn.tiny.primary { box-shadow: 0 3px 0 #1581b8; }
+.btn.tiny.hot { box-shadow: 0 3px 0 #b3203f; }
+.coupon-form { display: grid; grid-template-columns: 1.3fr 1fr 1fr auto; gap: 8px; align-items: center; }
+.coupon-form .txt { padding: .6em .8em; font-size: .95rem; }
+.coupon-form .btn { padding: .65em 1.1em; font-size: .95rem; }
+.cp-row { display: grid; grid-template-columns: auto auto auto 1fr auto auto; gap: 10px; align-items: center; padding: 8px 12px; border-radius: 14px; background: rgba(8,16,40,.5); border: 1px solid rgba(255,255,255,.14); font-weight: 800; font-size: .88rem; }
+.cp-code { color: var(--sun); letter-spacing: .03em; }
+.cp-coin { color: var(--sun); }
+.cp-uses { opacity: .85; }
+.cp-used { opacity: .7; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cp-date { font-size: .78rem; white-space: nowrap; }
+@media (max-width: 640px) {
+  .coupon-form { grid-template-columns: 1fr; }
+  .cp-row { grid-template-columns: auto auto 1fr auto; }
+  .cp-used, .cp-date { grid-column: 1 / -1; }
+  .lb-panel, .admin-panel { width: 100%; }
+}

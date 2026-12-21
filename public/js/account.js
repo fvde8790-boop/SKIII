@@ -56,4 +56,20 @@ export class Account {
   async buy(kind, id) { const j = await this.api('/buy', { kind, id }); this.set(j.user); return j.user; }
   async reportSolo(body) { const j = await this.api('/solo-result', body); this.set(j.user); return j; }
   async refresh() { try { this.set((await this.api('/me')).user); } catch {} }
+
+  // 보상 코드(쿠폰)
+  async redeem(code) { const j = await this.api('/redeem', { code }); this.set(j.user); return j; }
+
+  // 글로벌 리더보드 (공개)
+  async leaderboard(mapId) { return this.api('/leaderboard?map=' + encodeURIComponent(mapId)); }
+
+  // 관리자 전용
+  async adminAccounts() { return this.api('/admin/accounts'); }
+  async adminCoins(username, payload) { return this.api('/admin/coins', { username, ...payload }); }
+  async adminUnlockAll(username) { return this.api('/admin/unlock-all', { username }); }
+  async adminDelete(username) { return this.api('/admin/delete', { username }); }
+  async adminResetRecord(username, mapId) { return this.api('/admin/reset-record', { username, mapId }); }
+  async adminCoupons() { return this.api('/admin/coupons'); }
+  async adminCreateCoupon(body) { return this.api('/admin/coupons', body); }
+  async adminDeleteCoupon(code) { return this.api('/admin/coupons/' + encodeURIComponent(code), null, 'DELETE'); }
 }
