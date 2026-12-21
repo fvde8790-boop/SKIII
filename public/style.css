@@ -558,9 +558,9 @@ label.f { display: block; font-size: .8rem; font-weight: 800; letter-spacing: .0
 .sp-chip .sp-cplace { color: var(--aqua); font-weight: 900; }
 .sp-chip.sel { border-color: var(--sun); background: rgba(255,210,63,.18); box-shadow: 0 0 0 2px rgba(255,210,63,.2); }
 .sp-chip.lead .sp-cplace { color: var(--sun); }
-.sp-chat { position: absolute; right: 14px; bottom: calc(156px + var(--sab)); width: min(320px, calc(100vw - 24px)); pointer-events: auto; }
-.sp-chat.hidden { display: none !important; }
-.sp-chat .chat-log { height: 72px; }
+#sp-chat { position: absolute; right: 14px; bottom: calc(156px + var(--sab)); width: min(320px, calc(100vw - 24px)); pointer-events: auto; }
+#sp-chat.hidden { display: none !important; }
+#sp-chat .chat-log { height: 72px; }
 .sp-note { flex: 1; font-size: .78rem; font-weight: 700; opacity: .85; text-align: center; line-height: 1.3; }
 
 /* 👥 친구 화면 */
@@ -584,7 +584,7 @@ label.f { display: block; font-size: .8rem; font-weight: 800; letter-spacing: .0
   .sp-map { display: none; }
   .sp-top { gap: 6px; padding: 7px 10px; font-size: .8rem; }
   .sp-targetbar { bottom: calc(84px + var(--sab)); gap: 6px; padding: 7px 9px; }
-  .sp-chat { right: 50%; transform: translateX(50%); bottom: calc(156px + var(--sab)); }
+  #sp-chat { right: 50%; transform: translateX(50%); bottom: calc(156px + var(--sab)); }
   .friends-panel { padding: 16px 14px; }
   .fr-add { flex-direction: column; }
 }
