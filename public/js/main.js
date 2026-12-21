@@ -308,7 +308,7 @@ class App {
   // ------------------------------------------------------------ 게임 시작/종료
   async beginGame(cfg) {
     const ld = document.createElement('div');
-    ld.className = 'overlay'; ld.style.zIndex = 80; ld.innerHTML = '<div class="loader"><div class="logo-sm">SKIII</div><div class="ld-bar"><i></i></div><p>코스 준비 중…</p></div>';
+    ld.className = 'overlay'; ld.style.zIndex = 80; ld.innerHTML = '<div class="loader"><div class="logo-sm"><img class="logo-sm-mark" src="/icons/skiii-mark.svg" alt="" aria-hidden="true"><span class="logo-sm-txt">SKIII</span></div><div class="ld-bar"><i></i></div><p>코스 준비 중…</p></div>';
     document.body.appendChild(ld);
     await new Promise((r) => setTimeout(r, 60));
     if (this.game.replayMode) { this.game.exitReplay(); this.ui.hideReplayBar(); }
@@ -509,7 +509,7 @@ class App {
   // ------------------------------------------------------------ 👀 관전 모드
   async beginSpectate(m) {
     const ld = document.createElement('div');
-    ld.className = 'overlay'; ld.style.zIndex = 80; ld.innerHTML = '<div class="loader"><div class="logo-sm">SKIII</div><div class="ld-bar"><i></i></div><p>관전 준비 중…</p></div>';
+    ld.className = 'overlay'; ld.style.zIndex = 80; ld.innerHTML = '<div class="loader"><div class="logo-sm"><img class="logo-sm-mark" src="/icons/skiii-mark.svg" alt="" aria-hidden="true"><span class="logo-sm-txt">SKIII</span></div><div class="ld-bar"><i></i></div><p>관전 준비 중…</p></div>';
     document.body.appendChild(ld);
     await new Promise((r) => setTimeout(r, 60));
     if (this.game.replayMode) { this.game.exitReplay(); this.ui.hideReplayBar(); }
